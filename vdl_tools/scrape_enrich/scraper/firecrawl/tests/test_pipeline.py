@@ -894,3 +894,17 @@ def test_a_subpage_vendor_error_is_retried_once_in_the_same_run(db):
     assert "about sentence" in text and "team sentence" not in text
     assert db.page(f"{KEY_HOME}/about").last_attempt_result == "ok"
     assert db.page(f"{KEY_HOME}/team").failure_reason == "vendor_error"
+
+
+def test_a_home_page_of_a_few_characters_is_not_stored_as_good_and_stays_due(db):
+    """A 2xx home page with almost no text must not count as a good fetch."""
+    vendor = FakeFirecrawl().script(HOME, page(markdown='\\["', links=(), url=HOME + "/", source=HOME))
+    scrape(db, vendor)
+    home = db.page(KEY_HOME)
+    assert (home.text_quality, home.last_attempt_result) == ("empty", "unknown")
+    assert not pl.has_good_text(home)
+
+    again = standard_site(FakeFirecrawl())
+    scrape(db, again, now=T0 + dt.timedelta(days=1))
+    assert HOME in requested(again)
+    assert db.page(KEY_HOME).last_attempt_result == "ok"
