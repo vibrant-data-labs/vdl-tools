@@ -25,7 +25,8 @@ Per page, ``page_text(markdown)``:
    running the wall markers again on cleaned text calls real pages walls once
    cleaning has made them short.
 3. ``clean_markdown``: the stored, versioned per-page text (``parsed_html``).
-4. The thin check, on the cleaned text, by length alone.
+4. The length check, on the cleaned text: under ``EMPTY_TEXT_CHARS`` is
+   empty, under ``THIN_TEXT_CHARS`` is thin.
 
 Per org, ``org_text(source, pages)``:
 
@@ -71,6 +72,14 @@ EXTRACTOR = f"firecrawl-md-v{CLEANER_VERSION}"
 # real organizations and bounds the pathological ones (one pilot site was
 # 1.01 million tokens raw).
 ORG_TOKEN_CAP = 8000
+
+# Cleaned text shorter than this is empty, not thin. In the pilot's 8,879 2xx
+# pages every thin page under 30 characters was junk ("share", "# Solutions",
+# "# Error 403: Forbidden", a 404 notice, a sign-in form); the first real text
+# was 46 characters. Thin counts as good text, so without the floor a page that
+# answered with three characters (toucanrescueranch.org, 2026-12-02 run) was
+# stored as a good fetch and never retried.
+EMPTY_TEXT_CHARS = 30
 
 # What scrape_websites_psql counts the combined text against when no summary
 # prompt is given. With the cap above the prompt never changes the output.
@@ -272,9 +281,21 @@ def clean_markdown(markdown: str | None) -> str:
 
 
 def length_verdict(text: str | None) -> str:
-    """empty, thin or ok by length alone, with ``text_quality``'s threshold."""
+    """Classify cleaned text by length alone.
+
+    Parameters
+    ----------
+    text : str or None
+        A page's cleaned text, or an org's combined text.
+
+    Returns
+    -------
+    str
+        ``empty`` under ``EMPTY_TEXT_CHARS``, ``thin`` under
+        ``text_quality.THIN_TEXT_CHARS``, else ``ok``.
+    """
     stripped = (text or "").strip()
-    if not stripped:
+    if len(stripped) < EMPTY_TEXT_CHARS:
         return "empty"
     return "thin" if len(stripped) < THIN_TEXT_CHARS else "ok"
 

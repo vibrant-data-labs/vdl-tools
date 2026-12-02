@@ -229,7 +229,7 @@ def test_wall_markers_do_not_run_again_on_cleaned_text():
 
 
 def test_thin_and_empty_by_length():
-    assert mc.page_text("Short real sentence about us.").verdict == "thin"
+    assert mc.page_text("A short real sentence about the organization.").verdict == "thin"
     assert mc.page_text("- [Home](https://x.org/)\n- [About](https://x.org/about)").verdict == "empty"
     assert mc.page_text(None).verdict == "empty"
 
@@ -519,3 +519,20 @@ def test_golden_org_dedupe_removes_repeated_chrome():
     assert len(lines) == len(set(lines))
     assert sum(len(t) for t in mc.dedupe_lines(texts)) < sum(len(t) for t in texts)
 
+
+
+@pytest.mark.parametrize(
+    "markdown, expected",
+    [
+        ('\\["', "empty"),                      # toucanrescueranch.org, 2026-12-02 run
+        ("share", "empty"),
+        ("# Solutions", "empty"),
+        ("# Error 403: Forbidden", "empty"),
+        ("Email\nPassword\nSign In", "empty"),
+        ("x" * (mc.EMPTY_TEXT_CHARS - 1), "empty"),
+        ("x" * mc.EMPTY_TEXT_CHARS, "thin"),
+        ("# CASCADE FISHERIES\n# HELPING PEOPLE HELP FISH", "thin"),   # the pilot's shortest real page
+    ],
+)
+def test_text_under_the_floor_is_empty_not_thin(markdown, expected):
+    assert mc.page_text(markdown).verdict == expected
