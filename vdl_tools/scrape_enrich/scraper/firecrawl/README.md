@@ -154,8 +154,12 @@ Three choices the plan leaves open, made here:
 `tests/test_pipeline.py` drives the pipeline against the fake vendor from the client tests
 and an in-memory SQLite holding only the v2 tables, so a write to the in-house tables fails.
 
-Not done yet: the issue's 50 real orgs end to end. That needs the v2 tables on RDS (the D6 migration is
-not applied; D1 comes first) and about 235 credits.
+First real run, 2026-12-02: 50 orgs (the first 50 of the vendor pilot's phase 2 sample) against
+Firecrawl and the v2 tables on RDS, run `fc-20261202T193746-d0fee0ce`. 289 pages in 95 seconds,
+284 credits (dry-run estimate 234; the pilot spent 281 on the same orgs), rows in every v2 table.
+41 orgs usable against 43 in the pilot: one site answered 503 that day, and one answered 200 with
+three characters of markdown, which is why cleaned text under `EMPTY_TEXT_CHARS` (30) is now
+`empty` rather than `thin`.
 
 ## Phase 0 rescore: the production text rules (run 2026-10-30, zero credits)
 
