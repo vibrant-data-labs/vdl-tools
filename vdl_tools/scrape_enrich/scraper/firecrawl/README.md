@@ -12,12 +12,12 @@ issues are Linear project P-VIB-2. The vendor benchmark that chose Firecrawl sta
 | `markdown_clean.py` | the text rules: browser chrome out, markers once per page, the cleaner, per-org dedupe and the 8k-token cap; `page_text` per page, `org_text` per org; `CLEANER_VERSION` | D2, wired in by D5 |
 | `site_links.py` | `same_site_paths`: links on the host the page was served from, ahead of `filter_links` | D2, used by D7 |
 | `client.py` | `FirecrawlClient`: `POST /v2/scrape` under the account limits, with retries, the target-versus-vendor failure split, the 402/401 stop, the credit ceiling, `dry_run` and the balance before and after a run | D4, used by D7 |
+| `pipeline.py` | `scrape_websites_firecrawl`: per org, home page, picks, subpages, the last-known-good write into the v2 tables, the run record, `dry_run` and the required credit ceiling; `read_firecrawl_pages` reads the stored pages back | D7 |
 | `validation/` | one-off measurements over the pilot artifacts that the adoption decision rests on | D2, D3, D9 |
 | `tests/` | unit, golden and determinism tests; `fixtures/markdown/` holds real pilot pages; `test_client.py` runs the client on an httpx mock transport | |
 
-Still to come here: the per-org pipeline `scrape_websites_firecrawl` (D7, `pipeline.py`).
-The ORM models for the new tables (D6) go with the other models in
-`shared_tools/database_cache/database_models/`.
+The ORM models for the v2 tables (D6) are with the other models in
+`shared_tools/database_cache/database_models/web_scraping.py`.
 
 ## The client (D4)
 
@@ -106,6 +106,72 @@ pytest vdl_tools/scrape_enrich/scraper/firecrawl/tests
 From a worktree, set `PYTHONPATH` to the worktree root first; the editable install points at
 the main checkout. A rule change that alters any golden output fails the tests until
 `CLEANER_VERSION` is bumped and the files are regenerated with `REGENERATE_GOLDEN=1`.
+
+## The pipeline (D7)
+
+`scrape_websites_firecrawl(urls, credit_ceiling=...)`
+([VIB-59](https://linear.app/vibrant-data-labs/issue/VIB-59)) is the Firecrawl counterpart of
+`scrape_websites_psql`. It returns the same frame, one row per org with `home_url` and
+`combined_text` (null when the org has no summarizable text), plus `text_quality`,
+`last_attempt_result` and the home page's `failure_reason`. It writes only the v2 tables.
+
+```
+python -m vdl_tools.scrape_enrich.scraper.firecrawl.pipeline --urls urls.txt --dry-run
+python -m vdl_tools.scrape_enrich.scraper.firecrawl.pipeline --urls urls.txt --credit-ceiling 500
+```
+
+```
+per org that is due
+  |- fetch the home page ........ one credit when the site answers
+  |- pick subpages .............. same_site_paths on the final host, then filter_links
+  |                               none for a single-page site or a parked, walled or garbled home
+  |- fetch the picks ............ same request profile (Q2)
+  |- write page rows ............ last known good: text columns change only on a good fetch
+  |- combine_org ................ this run's picks only; gone pages out, unknown pages keep their text
+  '- write the org row .......... combined_text, source_keys, text_quality, extractor
+```
+
+| Rule | What the code does |
+|---|---|
+| Due | Never fetched; or good and older than `max_age_days`; or the last attempt was a vendor error; or it failed with no text and `num_errors < max_errors`; or it failed and `retry_failed_after_days` (90) have passed. An `invalid_url` is never due. |
+| Good | A 2xx answer whose page verdict is `ok` or `thin`. Only a good fetch replaces good text; the replaced version goes to `web_pages_history_v2`, one per page, when the markdown changed. |
+| `last_attempt_result` | `ok`; `gone` for 404, 410, a dead host or a parked page; `unknown` for blocked, other HTTP errors, vendor errors and 2xx pages that are walls, garbled or empty; `invalid_url`. |
+| `num_errors` | Reset to 0 by a good fetch and a usable combine; unchanged by a vendor error; otherwise incremented. |
+| Home page not good | The org's existing text stays. `gone` sets `stale_reason = home_gone`; `unknown` changes only the attempt columns. |
+| Subpages | A picked page that is `gone` leaves the text, one that is `unknown` keeps its last good text in it, one no longer picked gets `superseded_at`. |
+| Credits | No run without a `credit_ceiling`. `dry_run=True` reports orgs due, estimated credits at 4.67 per org and the balance. A stop ends the run; an org cut off mid-way writes nothing and is due again. `scrape_runs.credits_used` comes from `client.stats`. |
+
+Three choices the plan leaves open, made here:
+
+- **A parked 2xx page counts as `gone`.** The domain is for sale, so the site is gone in the
+  sense that matters; the org's last good text is kept and marked stale.
+- **No subpages for a parked, walled or garbled home page.** `org_text` gives the org the home
+  page's verdict whatever the subpages say, so the pilot paid for pages that could not change
+  the outcome.
+- **A 2xx page that is not good increments `num_errors`.** Otherwise a site that always
+  answers 200 with a bot wall would be refetched, and billed, on every run.
+
+**Per-page text.** `read_firecrawl_pages(urls)` reads the stored pages back, one row per page,
+in `scrape_websites_psql(return_combined_res=False)`'s shape (`type`, `source`, `subpath`,
+`text`, ...) plus `page_status`, `text_quality`, `fetched_at`, `last_attempt_result` and
+`run_id`, so `summarize_scraped_df(..., is_combined=False)` reads it (rows without text are
+skipped). It only reads the v2 tables: no fetch, no credits. By default it returns the pages in
+each org's `source_keys`, in that order; `only_combined=False` returns every page stored under
+the org's key, superseded ones included. Every site asked for appears: one with nothing to
+return gets a single row with null `text` and `page_status` `not_scraped` (scrape it first,
+and a warning is logged) or `no_pages` (scraped, nothing usable; `text_quality` says why).
+Page rows are `ok`, or `no_text` for a stored page that never held good text. `text` is the page's last good text, before the cross-page dedupe and token cap
+`combined_text` went through.
+
+`tests/test_pipeline.py` drives the pipeline against the fake vendor from the client tests
+and an in-memory SQLite holding only the v2 tables, so a write to the in-house tables fails.
+
+First real run, 2026-12-02: 50 orgs (the first 50 of the vendor pilot's phase 2 sample) against
+Firecrawl and the v2 tables on RDS, run `fc-20261202T193746-d0fee0ce`. 289 pages in 95 seconds,
+284 credits (dry-run estimate 234; the pilot spent 281 on the same orgs), rows in every v2 table.
+41 orgs usable against 43 in the pilot: one site answered 503 that day, and one answered 200 with
+three characters of markdown, which is why cleaned text under `EMPTY_TEXT_CHARS` (30) is now
+`empty` rather than `thin`.
 
 ## Phase 0 rescore: the production text rules (run 2026-10-30, zero credits)
 
