@@ -12,6 +12,7 @@ issues are Linear project P-VIB-2. The vendor benchmark that chose Firecrawl sta
 | `markdown_clean.py` | the text rules: browser chrome out, markers once per page, the cleaner, per-org dedupe and the 8k-token cap; `page_text` per page, `org_text` per org; `CLEANER_VERSION` | D2, wired in by D5 |
 | `site_links.py` | `same_site_paths`: links on the host the page was served from, ahead of `filter_links` | D2, used by D7 |
 | `client.py` | `FirecrawlClient`: `POST /v2/scrape` under the account limits, with retries, the target-versus-vendor failure split, the 402/401 stop, the credit ceiling, `dry_run` and the balance before and after a run | D4, used by D7 |
+| `org_site_keys.py` | `normalize_org_id`, `site_for_org` and the one-time `org_site_keys` backfill: find a scraped site by Crunchbase uuid, EIN or NZI id | D16 |
 | `pipeline.py` | `scrape_websites_firecrawl`: per org, home page, picks, subpages, the last-known-good write into the v2 tables, the run record, `dry_run` and the required credit ceiling; `read_firecrawl_pages` reads the stored pages back | D7 |
 | `validation/` | one-off measurements over the pilot artifacts that the adoption decision rests on | D2, D3, D9 |
 | `tests/` | unit, golden and determinism tests; `fixtures/markdown/` holds real pilot pages; `test_client.py` runs the client on an httpx mock transport | |
@@ -172,6 +173,43 @@ Firecrawl and the v2 tables on RDS, run `fc-20261202T193746-d0fee0ce`. 289 pages
 41 orgs usable against 43 in the pilot: one site answered 503 that day, and one answered 200 with
 three characters of markdown, which is why cleaned text under `EMPTY_TEXT_CHARS` (30) is now
 `empty` rather than `thin`.
+
+## Looking a site up by org id (D16)
+
+`org_site_keys` links a source org id to the home key of the site fetched for it
+([VIB-70](https://linear.app/vibrant-data-labs/issue/VIB-70)), so a caller holding only a
+Crunchbase uuid, an EIN or an NZI id finds the cached site and text. `org_site_keys.py` holds
+the three pieces:
+
+| piece | what it does |
+|---|---|
+| `normalize_org_id(id_type, id_value)` | the one spelling every write and read goes through: an EIN as nine digits (`01-0114035` and the integer `10114035` both become `010114035`), a Crunchbase uuid lowercase, an NZI id as a string (`77` and `77.0` become `"77"`), anything else stripped; None for a blank id |
+| `site_for_org(id_type, id_value)` | one row per site the id was linked to, newest `last_seen` first: home key, final host, `text_quality`, `combined_text` (null unless `ok` or `thin`), `first_seen`, `last_seen`, `run_id`. Reads only. |
+| `backfill_org_site_keys(links, dry_run=True)` | respells stored ids, merging rows that become one link, then links each id whose website's home key has a v2 home page row; returns counts per `id_type` |
+
+```python
+from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import site_for_org
+
+site_for_org("ein", "94-1234567")          # any spelling normalize_org_id accepts
+```
+
+The pipeline writes links as it runs when given `org_ids` (home URL to `(id_type, id_value)`
+pairs). The backfill covers sites scraped without them, from the project org frames:
+`cb_cd_li_meta_mapped` (`uuid` on Crunchbase rows, `id`, the EIN, on Candid rows) and the
+ed_tracker `enriched_data_clean` (`uuid`, `ein`), each at the vintage its repo's `paths.ini`
+pins. Neither frame carries NZI ids. A backfilled link gets the home row's `run_id`, `source_url`
+and `final_host` and `first_seen` = `last_seen` = the backfill time; links already stored are
+not touched, so a second run adds nothing.
+
+```
+python -m vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys            # dry run
+python -m vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys --apply    # writes
+```
+
+Dry run 2026-12-08, before D10's 2,000-org run landed: 11,399 Crunchbase uuids and 30,623 EINs
+in the two frames; 52 v2 home rows on RDS. 13 Crunchbase and 28 EIN links reach a cached site,
+all already written by the 2026-12-02 run, so 0 new links; the 50 stored rows were already in
+normalized form, so 0 respelled. Run it with `--apply` after D10's run lands.
 
 ## Phase 0 rescore: the production text rules (run 2026-10-30, zero credits)
 

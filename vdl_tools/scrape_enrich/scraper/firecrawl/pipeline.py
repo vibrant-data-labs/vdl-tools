@@ -98,6 +98,7 @@ from vdl_tools.scrape_enrich.scraper.firecrawl.client import (
     ScrapeResult,
     _read_urls,
 )
+from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import normalize_org_id
 from vdl_tools.scrape_enrich.scraper.firecrawl.site_links import same_site_paths
 from vdl_tools.scrape_enrich.scraper.text_quality import classify_text_quality
 from vdl_tools.scrape_enrich.url_keys import (
@@ -718,7 +719,8 @@ def _write_org_ids(
     session : sqlalchemy.orm.Session
         The run's session.
     org_ids : mapping of str to iterable of tuple of (str, str)
-        A home URL to its ``(id_type, id_value)`` pairs.
+        A home URL to its ``(id_type, id_value)`` pairs, spelled by
+        ``normalize_org_id`` before the write; blank ids are skipped.
     sites : dict
         A home key to ``(source_url, final_host, run_id)``.
     now : datetime.datetime
@@ -735,8 +737,9 @@ def _write_org_ids(
         if key not in sites:
             continue
         for id_type, id_value in pairs:
-            if id_type and id_value is not None and str(id_value).strip():
-                wanted[(str(id_type), str(id_value).strip(), key)] = sites[key]
+            normalized = normalize_org_id(id_type, id_value)
+            if normalized is not None:
+                wanted[(*normalized, key)] = sites[key]
     for (id_type, id_value, key), (source_url, final_host, site_run_id) in wanted.items():
         row = session.get(OrgSiteKey, (id_type, id_value, key))
         if row is None:
@@ -910,7 +913,7 @@ async def scrape_websites_firecrawl_async(
         Orgs written per commit.
     org_ids : mapping of str to iterable of tuple of (str, str), optional
         A home URL, as given in ``urls``, to its ``(id_type, id_value)``
-        pairs for ``org_site_keys``.
+        pairs for ``org_site_keys``, ids spelled by ``normalize_org_id``.
     dry_run : bool, default False
         Report what is due and what it would cost; fetch and write nothing.
     credits_per_org : float, default CREDITS_PER_ORG
@@ -1182,7 +1185,7 @@ def scrape_websites_firecrawl(urls: Iterable[str], **kwargs) -> pd.DataFrame | D
             Orgs written per commit.
         org_ids : mapping of str to iterable of tuple of (str, str), optional
             A home URL, as given in ``urls``, to its ``(id_type, id_value)``
-            pairs for ``org_site_keys``.
+            pairs for ``org_site_keys``, ids spelled by ``normalize_org_id``.
         dry_run : bool, default False
             Report what is due and what it would cost; fetch and write nothing.
         credits_per_org : float, default CREDITS_PER_ORG
