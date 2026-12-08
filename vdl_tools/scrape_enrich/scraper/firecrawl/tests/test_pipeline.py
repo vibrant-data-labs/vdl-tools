@@ -964,7 +964,7 @@ def test_read_pages_keeps_the_last_good_text_of_a_page_whose_refetch_failed(db):
     assert pages.loc["team", "fetched_at"] == later
 
 
-def test_read_pages_returns_nothing_for_an_org_the_scrape_returns_as_null(db):
+def test_read_pages_gives_every_site_a_row_saying_why_it_has_no_pages(db):
     scrape(db, standard_site(FakeFirecrawl()))
     vendor = FakeFirecrawl()
     vendor.script(
@@ -975,10 +975,49 @@ def test_read_pages_returns_nothing_for_an_org_the_scrape_returns_as_null(db):
     assert frame.loc[0, "combined_text"] is None
 
     pages = pl.read_firecrawl_pages(
-        ["https://parked.example.com", "https://never-scraped.org", "", None],
+        ["https://never-scraped.org", "https://parked.example.com", HOME, "", None],
         session=db.Session(),
     )
-    assert pages.empty and list(pages.columns) == list(pl.PAGE_COLUMNS)
+    assert list(pages.columns) == list(pl.PAGE_COLUMNS)
+    by_site = pages.groupby("cleaned_home_key", sort=False)["page_status"].apply(list)
+    assert by_site.to_dict() == {
+        "never-scraped.org": [pl.NOT_SCRAPED],  # orgs keep the order given
+        "parked.example.com": [pl.NO_PAGES],
+        KEY_HOME: [pl.PAGE_OK] * 4,
+    }
+    never, parked = pages.iloc[0], pages.iloc[1]
+    assert never["source"] == "https://never-scraped.org" and never["text"] is None
+    assert never["text_quality"] is None and never["cleaned_key"] is None
+    assert (
+        parked["text"] is None
+        and parked["text_quality"] == db.org("parked.example.com").text_quality
+    )
+    assert parked["run_id"] == db.org("parked.example.com").run_id
+
+
+def test_read_pages_feeds_the_summarizer_which_skips_rows_without_text(db, monkeypatch):
+    from vdl_tools.shared_tools.web_summarization import website_summarization_psql as ws
+
+    scrape(db, standard_site(FakeFirecrawl()))
+    pages = pl.read_firecrawl_pages(["https://never-scraped.org", HOME], session=db.Session())
+
+    sent = []
+
+    class Cache:
+        def __init__(self, **kw):
+            pass
+
+        def bulk_get_cache_or_run(self, given_ids_texts, **kw):
+            sent.extend(given_ids_texts)
+            return {source: {"response_text": "summary"} for source, _ in given_ids_texts}
+
+    monkeypatch.setattr(ws, "WebsiteSummarizationCache", Cache)
+    monkeypatch.setattr(ws, "get_session", lambda **kw: __import__("contextlib").nullcontext())
+    summaries = ws.summarize_scraped_df(pages, is_combined=False)
+
+    assert [source for source, _ in sent] == [HOME]
+    assert "about sentence 3" in sent[0][1]
+    assert summaries == {HOME: "summary"}
 
 
 def test_read_all_pages_includes_pages_outside_the_combined_text_and_no_lookalikes(db):
@@ -1015,7 +1054,8 @@ def test_read_all_pages_includes_pages_outside_the_combined_text_and_no_lookalik
         f"{KEY_HOME}/old-page",
         f"{KEY_HOME}/team",
     ]
-    assert pages.set_index("subpath").loc["old-page", "text"] is None
+    old_page = pages.set_index("subpath").loc["old-page"]
+    assert old_page["text"] is None and old_page["page_status"] == pl.PAGE_NO_TEXT
 
     lookalike = pl.read_firecrawl_pages(
         ["https://www_example.org"], session=db.Session(), only_combined=False

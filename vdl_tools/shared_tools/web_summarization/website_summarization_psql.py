@@ -66,6 +66,9 @@ def summarize_scraped_df(
     """
 
     if not is_combined:
+        # Pages without text (a failed fetch, or read_firecrawl_pages's row for
+        # a site with no pages) have nothing to summarize.
+        scraped_df = scraped_df[scraped_df["text"].notna()].copy()
         scraped_df["text"] = scraped_df["text"].apply(clean_scraped_text)
         source_grouper = scraped_df.groupby("source")
 

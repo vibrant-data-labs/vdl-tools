@@ -1220,6 +1220,7 @@ PAGE_COLUMNS = (
     "raw_html",
     "cleaned_key",
     "cleaned_home_key",
+    "page_status",
     "text_quality",
     "fetched_at",
     "last_attempt_result",
@@ -1227,9 +1228,16 @@ PAGE_COLUMNS = (
 )
 PREFIX_CHUNK = 200  # orgs per prefix lookup: one LIKE each
 
+# ``page_status``: a page row has text or not; an org with no page row to
+# return gets one placeholder row saying which.
+PAGE_OK = "ok"  # a page row holding good text
+PAGE_NO_TEXT = "no_text"  # a page row that never held good text
+NO_PAGES = "no_pages"  # the org was scraped; nothing to return (text_quality says why)
+NOT_SCRAPED = "not_scraped"  # no org row and no page row: scrape it first
+
 
 def _page_row(org: _Org, row: WebPagesScrapedV2) -> dict:
-    """Build one row of the per-page frame.
+    """Build one page row of the per-page frame.
 
     Parameters
     ----------
@@ -1242,18 +1250,21 @@ def _page_row(org: _Org, row: WebPagesScrapedV2) -> dict:
     -------
     dict
         The ``PAGE_COLUMNS``. ``text`` is the stored cleaned text when the
-        row holds a good fetch and None otherwise; ``raw_html`` is always
-        empty, since Firecrawl pages keep markdown, not HTML.
+        row holds a good fetch (``page_status`` ``ok``) and None otherwise
+        (``no_text``); ``raw_html`` is always empty, since Firecrawl pages
+        keep markdown, not HTML.
     """
+    good = has_good_text(row)
     return {
         "type": row.page_type,
         "source": org.home_url,  # this call's spelling, as in the combined frame
         "subpath": row.subpath,
-        "text": row.parsed_html if has_good_text(row) else None,
+        "text": row.parsed_html if good else None,
         "response_status_code": row.response_status_code,
         "raw_html": "",
         "cleaned_key": row.cleaned_key,
         "cleaned_home_key": org.key,
+        "page_status": PAGE_OK if good else PAGE_NO_TEXT,
         "text_quality": row.text_quality,
         "fetched_at": row.fetched_at,
         "last_attempt_result": row.last_attempt_result,
@@ -1261,8 +1272,42 @@ def _page_row(org: _Org, row: WebPagesScrapedV2) -> dict:
     }
 
 
-def _combined_pages(session, orgs: list[_Org]) -> list[tuple[_Org, WebPagesScrapedV2]]:
-    """Return the pages in each org's combined text, in ``source_keys`` order.
+def _placeholder_row(org: _Org, parsed) -> dict:
+    """Build the one row an org with no page row to return gets.
+
+    Parameters
+    ----------
+    org : _Org
+        The org, as this call names it.
+    parsed : row or None
+        The org row's columns; None when the org has no org row.
+
+    Returns
+    -------
+    dict
+        The ``PAGE_COLUMNS`` with no page and no text. ``page_status`` is
+        ``not_scraped`` without an org row and ``no_pages`` with one, whose
+        ``text_quality``, ``last_attempt_result`` and ``run_id`` it carries.
+    """
+    return {
+        "type": None,
+        "source": org.home_url,
+        "subpath": None,
+        "text": None,
+        "response_status_code": None,
+        "raw_html": "",
+        "cleaned_key": None,
+        "cleaned_home_key": org.key,
+        "page_status": NOT_SCRAPED if parsed is None else NO_PAGES,
+        "text_quality": parsed.text_quality if parsed is not None else None,
+        "fetched_at": None,
+        "last_attempt_result": parsed.last_attempt_result if parsed is not None else None,
+        "run_id": parsed.run_id if parsed is not None else None,
+    }
+
+
+def _org_rows(session, orgs: list[_Org]) -> dict:
+    """Read the org row columns the per-page frame needs.
 
     Parameters
     ----------
@@ -1273,30 +1318,62 @@ def _combined_pages(session, orgs: list[_Org]) -> list[tuple[_Org, WebPagesScrap
 
     Returns
     -------
-    list of tuple of (_Org, WebPagesScrapedV2)
-        Nothing for an org with no org row or whose combined verdict is not
-        ``ok`` or ``thin``, the orgs whose ``combined_text`` the scrape
-        returns as null.
+    dict
+        ``cleaned_home_key`` to a row of ``source_keys``, ``text_quality``,
+        ``last_attempt_result`` and ``run_id``; orgs without an org row are
+        left out.
     """
-    wanted = {}
+    out = {}
     for chunk in _chunks([o.key for o in orgs]):
-        for key, source_keys, quality in session.query(
+        for row in session.query(
             WebPagesParsedV2.cleaned_home_key,
             WebPagesParsedV2.source_keys,
             WebPagesParsedV2.text_quality,
+            WebPagesParsedV2.last_attempt_result,
+            WebPagesParsedV2.run_id,
         ).filter(WebPagesParsedV2.cleaned_home_key.in_(chunk)):
-            if quality in mc.COMBINABLE_VERDICTS:
-                wanted[key] = list(source_keys or [])
+            out[row.cleaned_home_key] = row
+    return out
+
+
+def _combined_pages(session, orgs: list[_Org], parsed: dict) -> dict:
+    """Return the pages in each org's combined text, in ``source_keys`` order.
+
+    Parameters
+    ----------
+    session : sqlalchemy.orm.Session
+        A session on the v2 tables.
+    orgs : list of _Org
+        The orgs to read.
+    parsed : dict
+        ``_org_rows`` of the orgs.
+
+    Returns
+    -------
+    dict
+        ``cleaned_home_key`` to its page rows. Orgs with no org row, or
+        whose combined verdict is not ``ok`` or ``thin`` (the orgs whose
+        ``combined_text`` the scrape returns as null), are left out.
+    """
+    wanted = {
+        key: list(row.source_keys or [])
+        for key, row in parsed.items()
+        if row.text_quality in mc.COMBINABLE_VERDICTS
+    }
     pages = {}
     for chunk in _chunks([k for keys in wanted.values() for k in keys]):
         for row in session.query(WebPagesScrapedV2).filter(
             WebPagesScrapedV2.cleaned_key.in_(chunk)
         ):
             pages[row.cleaned_key] = row
-    return [(o, pages[k]) for o in orgs for k in wanted.get(o.key, ()) if k in pages]
+    return {
+        org.key: [pages[k] for k in wanted[org.key] if k in pages]
+        for org in orgs
+        if org.key in wanted
+    }
 
 
-def _all_pages(session, orgs: list[_Org]) -> list[tuple[_Org, WebPagesScrapedV2]]:
+def _all_pages(session, orgs: list[_Org]) -> dict:
     """Return every page row stored under each org's key, home page first.
 
     Parameters
@@ -1308,11 +1385,12 @@ def _all_pages(session, orgs: list[_Org]) -> list[tuple[_Org, WebPagesScrapedV2]
 
     Returns
     -------
-    list of tuple of (_Org, WebPagesScrapedV2)
-        The home row and every ``key/...`` row, superseded pages and pages
-        without good text included; the rest sorted by key.
+    dict
+        ``cleaned_home_key`` to the home row and every ``key/...`` row,
+        superseded pages and pages without good text included; the rest
+        sorted by key. Orgs with no page row are left out.
     """
-    out = []
+    out = {}
     for i in range(0, len(orgs), PREFIX_CHUNK):
         chunk = orgs[i : i + PREFIX_CHUNK]
         clauses = [WebPagesScrapedV2.cleaned_key.in_([o.key for o in chunk])]
@@ -1325,8 +1403,9 @@ def _all_pages(session, orgs: list[_Org]) -> list[tuple[_Org, WebPagesScrapedV2]
                 for r in rows
                 if r.cleaned_key == org.key or r.cleaned_key.startswith(org.key + "/")
             ]
-            mine.sort(key=lambda r: (r.cleaned_key != org.key, r.cleaned_key))
-            out += [(org, r) for r in mine]
+            if mine:
+                mine.sort(key=lambda r: (r.cleaned_key != org.key, r.cleaned_key))
+                out[org.key] = mine
     return out
 
 
@@ -1340,22 +1419,31 @@ def read_firecrawl_pages(
 
     The per-page counterpart of the frame ``scrape_websites_firecrawl``
     returns, in the shape of ``scrape_websites_psql(return_combined_res=False)``,
-    so ``summarize_scraped_df(..., is_combined=False)`` reads it unchanged.
-    It reads the v2 tables only: nothing is fetched and no credits are spent,
-    so a site that was never scraped simply has no rows.
+    so ``summarize_scraped_df(..., is_combined=False)`` reads it (it skips
+    rows without text). It reads the v2 tables only: nothing is fetched and
+    no credits are spent.
+
+    Every site asked for appears. One with no page row to return gets a
+    single placeholder row, ``text`` null, whose ``page_status`` says why:
+    ``not_scraped`` when the tables know nothing of it (scrape it first), or
+    ``no_pages`` when it was scraped and has nothing usable (its
+    ``text_quality`` says what was found, e.g. ``parked``).
 
     Parameters
     ----------
     urls : iterable of str
         Website URLs, keyed as ``scrape_websites_firecrawl`` keys them.
+        Blank and non-string values are skipped; repeats of a site are
+        dropped.
     session : sqlalchemy.orm.Session, optional
         A session on the v2 tables; one is opened from the config when None.
     only_combined : bool, default True
         True returns the pages in each org's combined text, in
-        ``source_keys`` order, and none for an org whose combined text the
-        scrape would return as null. False returns every page row stored
-        under the org's key, including pages no longer picked
-        (``superseded_at`` set) and pages that never held good text.
+        ``source_keys`` order; an org whose combined text the scrape would
+        return as null gets a ``no_pages`` row. False returns every page row
+        stored under the org's key, including pages no longer picked
+        (``superseded_at`` set) and pages that never held good text
+        (``page_status`` ``no_text``).
 
     Returns
     -------
@@ -1363,25 +1451,40 @@ def read_firecrawl_pages(
         ``PAGE_COLUMNS``: ``type``, ``source`` (this call's URL), ``subpath``,
         ``text``, ``response_status_code``, ``raw_html`` (always empty) and
         ``cleaned_key``, as ``scrape_websites_psql`` returns them, then
-        ``cleaned_home_key``, ``text_quality``, ``fetched_at``,
-        ``last_attempt_result`` and ``run_id``.
+        ``cleaned_home_key``, ``page_status`` (``ok``, ``no_text``,
+        ``no_pages`` or ``not_scraped``), ``text_quality``, ``fetched_at``,
+        ``last_attempt_result`` and ``run_id``. Orgs come in the order given.
 
     Notes
     -----
     ``text`` is the page's last good text: a page whose latest attempt
     failed keeps the text of the fetch before it (``fetched_at`` says when).
-    It is null when the row holds no good fetch. It is the page as stored,
-    before the cross-page line dedupe and token cap that ``combined_text``
-    went through, so the pages of an org add up to more than its combined
-    text.
+    It is the page as stored, before the cross-page line dedupe and token
+    cap that ``combined_text`` went through, so the pages of an org add up
+    to more than its combined text.
     """
     orgs = _orgs(urls)
     with get_session(session=session) as session:
-        pairs = _combined_pages(session, orgs) if only_combined else _all_pages(session, orgs)
-        return pd.DataFrame(
-            [_page_row(org, row) for org, row in pairs],
-            columns=list(PAGE_COLUMNS),
+        parsed = _org_rows(session, orgs)
+        pages = (
+            _combined_pages(session, orgs, parsed) if only_combined else _all_pages(session, orgs)
         )
+        rows = []
+        for org in orgs:
+            found = pages.get(org.key)
+            if found:
+                rows += [_page_row(org, row) for row in found]
+            else:
+                rows.append(_placeholder_row(org, parsed.get(org.key)))
+    frame = pd.DataFrame(rows, columns=list(PAGE_COLUMNS))
+    n_missing = int((frame["page_status"] == NOT_SCRAPED).sum())
+    if n_missing:
+        logger.warning(
+            "read_firecrawl_pages: %s of %s sites were never scraped (page_status=not_scraped)",
+            n_missing,
+            len(orgs),
+        )
+    return frame
 
 
 # ---------------------------------------------------------------------------

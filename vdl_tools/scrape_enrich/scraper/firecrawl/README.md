@@ -153,11 +153,14 @@ Three choices the plan leaves open, made here:
 
 **Per-page text.** `read_firecrawl_pages(urls)` reads the stored pages back, one row per page,
 in `scrape_websites_psql(return_combined_res=False)`'s shape (`type`, `source`, `subpath`,
-`text`, ...) plus `text_quality`, `fetched_at`, `last_attempt_result` and `run_id`, so
-`summarize_scraped_df(..., is_combined=False)` reads it unchanged. It only reads the v2 tables:
-no fetch, no credits. By default it returns the pages in each org's `source_keys`, in that
-order; `only_combined=False` returns every page stored under the org's key, superseded ones
-included. `text` is the page's last good text, before the cross-page dedupe and token cap
+`text`, ...) plus `page_status`, `text_quality`, `fetched_at`, `last_attempt_result` and
+`run_id`, so `summarize_scraped_df(..., is_combined=False)` reads it (rows without text are
+skipped). It only reads the v2 tables: no fetch, no credits. By default it returns the pages in
+each org's `source_keys`, in that order; `only_combined=False` returns every page stored under
+the org's key, superseded ones included. Every site asked for appears: one with nothing to
+return gets a single row with null `text` and `page_status` `not_scraped` (scrape it first,
+and a warning is logged) or `no_pages` (scraped, nothing usable; `text_quality` says why).
+Page rows are `ok`, or `no_text` for a stored page that never held good text. `text` is the page's last good text, before the cross-page dedupe and token cap
 `combined_text` went through.
 
 `tests/test_pipeline.py` drives the pipeline against the fake vendor from the client tests
