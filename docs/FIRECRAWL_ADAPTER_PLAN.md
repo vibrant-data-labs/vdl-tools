@@ -632,13 +632,16 @@ reclassifying), `portfolio_comparison/enrichment/scrape.py` (the self-heal path'
 `website_quality.combined_texts` (must read the same table the summarizer read), and
 `notebooks/scraped_pages_exploration.py`.
 
-First refresh, two options for the team:
+First refresh: a full re-scrape (Q3, decided by Zein on 2026-12-08). Every CFT org is fetched
+through Firecrawl and nothing is read from the old tables, so no org mixes two extractors and the
+read-through path is not built. About 79k credits for 16.8k domains (section 9). Timing with a
+deliberate taxonomy refresh was not set. The two options that were on the table:
 
-- Read-through: reuse the old `web_pages_parsed` rows that are `ok` and within
+- Read-through (not chosen): reuse the old `web_pages_parsed` rows that are `ok` and within
   `max_age_days`, send only new, failed or stale orgs to Firecrawl. Captures most of the gain
   for a fraction of the credits and the re-summarization, at the cost of one refresh with two
   extractors across orgs.
-- Full re-scrape on the new extractor, timed to coincide with a deliberate taxonomy refresh,
+- Full re-scrape (chosen) on the new extractor, timed to coincide with a deliberate taxonomy refresh,
   since every org's summary, summary of summaries, taxonomy mapping and relevance call will
   re-run.
 
@@ -728,8 +731,9 @@ Storage: section 4. Compute: no browser or extractor runs locally; orchestration
   whether the shift is noise or a change in what the tracker says about an org.
 - The subpage `onlyMainContent` setting was measured in D9 and decided full page (Q2,
   2026-11-04).
-- First-refresh strategy (read-through versus full re-scrape with a taxonomy refresh) is a
-  team decision with a comparability cost either way.
+- First-refresh strategy: decided 2026-12-08, full re-scrape. Every org's summary and
+  taxonomy mapping re-run at once, so tracker numbers before and after that refresh are not
+  directly comparable.
 - Page-selection churn: news and blog picks change between refreshes regardless of vendor;
   the deterministic sort removes the seed dependence but not the churn.
 - Exit path: Olostep with our own 404 detection, or self-hosted Firecrawl without its
