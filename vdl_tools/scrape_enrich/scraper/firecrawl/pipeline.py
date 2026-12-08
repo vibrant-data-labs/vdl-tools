@@ -1137,14 +1137,53 @@ def scrape_websites_firecrawl(urls: Iterable[str], **kwargs) -> pd.DataFrame | D
     Parameters
     ----------
     urls : iterable of str
-        Home URLs.
+        Home URLs. Blanks are dropped and a URL repeated under one cache
+        key is taken once.
     **kwargs
-        Passed to ``scrape_websites_firecrawl_async``.
+        Keyword-only, passed to ``scrape_websites_firecrawl_async``:
+
+        credit_ceiling : float, optional
+            Credits this run may spend. Required unless ``dry_run``.
+        session : sqlalchemy.orm.Session, optional
+            A session to use; by default one is opened.
+        client : FirecrawlClient, optional
+            For the tests; by default one is built from ``[scraping_vendors]``.
+        max_age_days : float, optional
+            Re-fetch good text older than this; by default good text is never
+            re-fetched.
+        retry_failed_after_days : float, default RETRY_FAILED_AFTER_DAYS
+            Days to wait before retrying a failed home page.
+        max_errors : int, default MAX_ERRORS
+            A home page with no good text is retried each run while its
+            ``num_errors`` is under this.
+        max_per_subpath : int, default MAX_PER_SUBPATH
+            The most subpages kept under one path prefix.
+        single_page_websites : iterable of str, default ()
+            Hosts that get no subpages, on top of ``SINGLE_PAGE_WEBSITES``.
+        n_per_commit : int, default N_PER_COMMIT
+            Orgs written per commit.
+        org_ids : mapping of str to iterable of tuple of (str, str), optional
+            A home URL, as given in ``urls``, to its ``(id_type, id_value)``
+            pairs for ``org_site_keys``.
+        dry_run : bool, default False
+            Report what is due and what it would cost; fetch and write nothing.
+        credits_per_org : float, default CREDITS_PER_ORG
+            The estimate a dry run multiplies the due orgs by.
+        clock : callable, default _utcnow
+            Returns the current naive UTC time; for the tests.
 
     Returns
     -------
     pandas.DataFrame or DryRunReport
-        As ``scrape_websites_firecrawl_async``.
+        One row per org with ``home_url`` and ``combined_text`` (null when
+        the org has no summarizable text) plus the verdict and attempt
+        columns; or, on a dry run, the report.
+
+    Raises
+    ------
+    ValueError
+        When ``credit_ceiling`` is missing or not positive and ``dry_run``
+        is False.
     """
     return asyncio.run(scrape_websites_firecrawl_async(urls, **kwargs))
 

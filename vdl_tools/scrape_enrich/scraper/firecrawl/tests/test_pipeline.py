@@ -908,3 +908,13 @@ def test_a_home_page_of_a_few_characters_is_not_stored_as_good_and_stays_due(db)
     scrape(db, again, now=T0 + dt.timedelta(days=1))
     assert HOME in requested(again)
     assert db.page(KEY_HOME).last_attempt_result == "ok"
+
+
+def test_the_sync_docstring_lists_every_keyword_of_the_async_form():
+    """The sync wrapper takes **kwargs, so its docstring is the only list of them."""
+    import inspect
+
+    params = inspect.signature(pl.scrape_websites_firecrawl_async).parameters
+    keywords = [name for name, p in params.items() if p.kind is inspect.Parameter.KEYWORD_ONLY]
+    missing = [name for name in keywords if f"{name} :" not in pl.scrape_websites_firecrawl.__doc__]
+    assert keywords and missing == []
