@@ -12,7 +12,7 @@ issues are Linear project P-VIB-2. The vendor benchmark that chose Firecrawl sta
 | `markdown_clean.py` | the text rules: browser chrome out, markers once per page, the cleaner, per-org dedupe and the 8k-token cap; `page_text` per page, `org_text` per org; `CLEANER_VERSION` | D2, wired in by D5 |
 | `site_links.py` | `same_site_paths`: links on the host the page was served from, ahead of `filter_links` | D2, used by D7 |
 | `client.py` | `FirecrawlClient`: `POST /v2/scrape` under the account limits, with retries, the target-versus-vendor failure split, the 402/401 stop, the credit ceiling, `dry_run` and the balance before and after a run | D4, used by D7 |
-| `pipeline.py` | `scrape_websites_firecrawl`: per org, home page, picks, subpages, the last-known-good write into the v2 tables, the run record, `dry_run` and the required credit ceiling | D7 |
+| `pipeline.py` | `scrape_websites_firecrawl`: per org, home page, picks, subpages, the last-known-good write into the v2 tables, the run record, `dry_run` and the required credit ceiling; `read_firecrawl_pages` reads the stored pages back | D7 |
 | `validation/` | one-off measurements over the pilot artifacts that the adoption decision rests on | D2, D3, D9 |
 | `tests/` | unit, golden and determinism tests; `fixtures/markdown/` holds real pilot pages; `test_client.py` runs the client on an httpx mock transport | |
 
@@ -150,6 +150,15 @@ Three choices the plan leaves open, made here:
   the outcome.
 - **A 2xx page that is not good increments `num_errors`.** Otherwise a site that always
   answers 200 with a bot wall would be refetched, and billed, on every run.
+
+**Per-page text.** `read_firecrawl_pages(urls)` reads the stored pages back, one row per page,
+in `scrape_websites_psql(return_combined_res=False)`'s shape (`type`, `source`, `subpath`,
+`text`, ...) plus `text_quality`, `fetched_at`, `last_attempt_result` and `run_id`, so
+`summarize_scraped_df(..., is_combined=False)` reads it unchanged. It only reads the v2 tables:
+no fetch, no credits. By default it returns the pages in each org's `source_keys`, in that
+order; `only_combined=False` returns every page stored under the org's key, superseded ones
+included. `text` is the page's last good text, before the cross-page dedupe and token cap
+`combined_text` went through.
 
 `tests/test_pipeline.py` drives the pipeline against the fake vendor from the client tests
 and an in-memory SQLite holding only the v2 tables, so a write to the in-house tables fails.

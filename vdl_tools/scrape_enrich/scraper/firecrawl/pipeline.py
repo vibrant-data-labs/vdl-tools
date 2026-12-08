@@ -85,6 +85,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 import pandas as pd
+from sqlalchemy import or_
 
 from vdl_tools.scrape_enrich.scraper.firecrawl import markdown_clean as mc
 from vdl_tools.scrape_enrich.scraper.firecrawl.client import (
@@ -792,6 +793,29 @@ def _chunks(keys: list[str]):
         yield keys[i : i + LOOKUP_CHUNK]
 
 
+def _orgs(urls: Iterable[str]) -> list[_Org]:
+    """Name one org per site, in the order the caller gave them.
+
+    Parameters
+    ----------
+    urls : iterable of str
+        Website URLs. Blank and non-string values are skipped; a URL whose
+        key was already seen is dropped.
+
+    Returns
+    -------
+    list of _Org
+        The orgs, first spelling of each key kept.
+    """
+    orgs, seen = [], set()
+    for url in urls:
+        key = extract_website_name(url) if isinstance(url, str) else None
+        if key and key not in seen:
+            seen.add(key)
+            orgs.append(_Org(ensure_url_scheme(url.strip()), key))
+    return orgs
+
+
 def _frame_row(org: _Org, parsed: dict | None, failure_reason: str | None) -> dict:
     """Build one row of the returned frame.
 
@@ -907,12 +931,7 @@ async def scrape_websites_firecrawl_async(
         When ``credit_ceiling`` is missing or not positive and ``dry_run``
         is False.
     """
-    orgs, seen = [], set()
-    for url in urls:
-        key = extract_website_name(url) if isinstance(url, str) else None
-        if key and key not in seen:
-            seen.add(key)
-            orgs.append(_Org(ensure_url_scheme(url.strip()), key))
+    orgs = _orgs(urls)
     if not dry_run and not (credit_ceiling and credit_ceiling > 0):
         raise ValueError(
             "scrape_websites_firecrawl needs a credit_ceiling: run it with dry_run=True for an "
@@ -979,9 +998,8 @@ async def scrape_websites_firecrawl_async(
 
         if due:
             run_id = client.run_id if client is not None else None
-            if (
-                not run_id or session.get(ScrapeRun, run_id) is not None,
-            ):  # a client used for a second run
+            if not run_id or session.get(ScrapeRun, run_id) is not None:
+                # no id, or the client's id belongs to an earlier run
                 run_id = f"fc-{start:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
             if client is None:
                 client = FirecrawlClient.from_config(credit_ceiling=credit_ceiling, run_id=run_id)
@@ -1186,6 +1204,184 @@ def scrape_websites_firecrawl(urls: Iterable[str], **kwargs) -> pd.DataFrame | D
         is False.
     """
     return asyncio.run(scrape_websites_firecrawl_async(urls, **kwargs))
+
+
+# ---------------------------------------------------------------------------
+# Reading the pages back
+# ---------------------------------------------------------------------------
+
+# ``scrape_websites_psql(return_combined_res=False)``'s columns, then lineage.
+PAGE_COLUMNS = (
+    "type",
+    "source",
+    "subpath",
+    "text",
+    "response_status_code",
+    "raw_html",
+    "cleaned_key",
+    "cleaned_home_key",
+    "text_quality",
+    "fetched_at",
+    "last_attempt_result",
+    "run_id",
+)
+PREFIX_CHUNK = 200  # orgs per prefix lookup: one LIKE each
+
+
+def _page_row(org: _Org, row: WebPagesScrapedV2) -> dict:
+    """Build one row of the per-page frame.
+
+    Parameters
+    ----------
+    org : _Org
+        The org, as this call names it.
+    row : WebPagesScrapedV2
+        One of its page rows.
+
+    Returns
+    -------
+    dict
+        The ``PAGE_COLUMNS``. ``text`` is the stored cleaned text when the
+        row holds a good fetch and None otherwise; ``raw_html`` is always
+        empty, since Firecrawl pages keep markdown, not HTML.
+    """
+    return {
+        "type": row.page_type,
+        "source": org.home_url,  # this call's spelling, as in the combined frame
+        "subpath": row.subpath,
+        "text": row.parsed_html if has_good_text(row) else None,
+        "response_status_code": row.response_status_code,
+        "raw_html": "",
+        "cleaned_key": row.cleaned_key,
+        "cleaned_home_key": org.key,
+        "text_quality": row.text_quality,
+        "fetched_at": row.fetched_at,
+        "last_attempt_result": row.last_attempt_result,
+        "run_id": row.run_id,
+    }
+
+
+def _combined_pages(session, orgs: list[_Org]) -> list[tuple[_Org, WebPagesScrapedV2]]:
+    """Return the pages in each org's combined text, in ``source_keys`` order.
+
+    Parameters
+    ----------
+    session : sqlalchemy.orm.Session
+        A session on the v2 tables.
+    orgs : list of _Org
+        The orgs to read.
+
+    Returns
+    -------
+    list of tuple of (_Org, WebPagesScrapedV2)
+        Nothing for an org with no org row or whose combined verdict is not
+        ``ok`` or ``thin``, the orgs whose ``combined_text`` the scrape
+        returns as null.
+    """
+    wanted = {}
+    for chunk in _chunks([o.key for o in orgs]):
+        for key, source_keys, quality in session.query(
+            WebPagesParsedV2.cleaned_home_key,
+            WebPagesParsedV2.source_keys,
+            WebPagesParsedV2.text_quality,
+        ).filter(WebPagesParsedV2.cleaned_home_key.in_(chunk)):
+            if quality in mc.COMBINABLE_VERDICTS:
+                wanted[key] = list(source_keys or [])
+    pages = {}
+    for chunk in _chunks([k for keys in wanted.values() for k in keys]):
+        for row in session.query(WebPagesScrapedV2).filter(
+            WebPagesScrapedV2.cleaned_key.in_(chunk)
+        ):
+            pages[row.cleaned_key] = row
+    return [(o, pages[k]) for o in orgs for k in wanted.get(o.key, ()) if k in pages]
+
+
+def _all_pages(session, orgs: list[_Org]) -> list[tuple[_Org, WebPagesScrapedV2]]:
+    """Return every page row stored under each org's key, home page first.
+
+    Parameters
+    ----------
+    session : sqlalchemy.orm.Session
+        A session on the v2 tables.
+    orgs : list of _Org
+        The orgs to read.
+
+    Returns
+    -------
+    list of tuple of (_Org, WebPagesScrapedV2)
+        The home row and every ``key/...`` row, superseded pages and pages
+        without good text included; the rest sorted by key.
+    """
+    out = []
+    for i in range(0, len(orgs), PREFIX_CHUNK):
+        chunk = orgs[i : i + PREFIX_CHUNK]
+        clauses = [WebPagesScrapedV2.cleaned_key.in_([o.key for o in chunk])]
+        clauses += [WebPagesScrapedV2.cleaned_key.like(f"{o.key}/%") for o in chunk]
+        rows = session.query(WebPagesScrapedV2).filter(or_(*clauses)).all()
+        for org in chunk:
+            # LIKE treats "_" as a wildcard; keep only the org's own keys.
+            mine = [
+                r
+                for r in rows
+                if r.cleaned_key == org.key or r.cleaned_key.startswith(org.key + "/")
+            ]
+            mine.sort(key=lambda r: (r.cleaned_key != org.key, r.cleaned_key))
+            out += [(org, r) for r in mine]
+    return out
+
+
+def read_firecrawl_pages(
+    urls: Iterable[str],
+    *,
+    session=None,
+    only_combined: bool = True,
+) -> pd.DataFrame:
+    """Read the stored Firecrawl pages for some websites, one row per page.
+
+    The per-page counterpart of the frame ``scrape_websites_firecrawl``
+    returns, in the shape of ``scrape_websites_psql(return_combined_res=False)``,
+    so ``summarize_scraped_df(..., is_combined=False)`` reads it unchanged.
+    It reads the v2 tables only: nothing is fetched and no credits are spent,
+    so a site that was never scraped simply has no rows.
+
+    Parameters
+    ----------
+    urls : iterable of str
+        Website URLs, keyed as ``scrape_websites_firecrawl`` keys them.
+    session : sqlalchemy.orm.Session, optional
+        A session on the v2 tables; one is opened from the config when None.
+    only_combined : bool, default True
+        True returns the pages in each org's combined text, in
+        ``source_keys`` order, and none for an org whose combined text the
+        scrape would return as null. False returns every page row stored
+        under the org's key, including pages no longer picked
+        (``superseded_at`` set) and pages that never held good text.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``PAGE_COLUMNS``: ``type``, ``source`` (this call's URL), ``subpath``,
+        ``text``, ``response_status_code``, ``raw_html`` (always empty) and
+        ``cleaned_key``, as ``scrape_websites_psql`` returns them, then
+        ``cleaned_home_key``, ``text_quality``, ``fetched_at``,
+        ``last_attempt_result`` and ``run_id``.
+
+    Notes
+    -----
+    ``text`` is the page's last good text: a page whose latest attempt
+    failed keeps the text of the fetch before it (``fetched_at`` says when).
+    It is null when the row holds no good fetch. It is the page as stored,
+    before the cross-page line dedupe and token cap that ``combined_text``
+    went through, so the pages of an org add up to more than its combined
+    text.
+    """
+    orgs = _orgs(urls)
+    with get_session(session=session) as session:
+        pairs = _combined_pages(session, orgs) if only_combined else _all_pages(session, orgs)
+        return pd.DataFrame(
+            [_page_row(org, row) for org, row in pairs],
+            columns=list(PAGE_COLUMNS),
+        )
 
 
 # ---------------------------------------------------------------------------

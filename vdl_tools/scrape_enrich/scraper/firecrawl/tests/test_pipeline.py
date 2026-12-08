@@ -283,9 +283,8 @@ def test_vendor_error_leaves_num_errors_at_zero_and_is_retried_next_run(db):
         "unknown",
     )
     assert (org.num_errors, org.combined_text) == (0, None)
-    assert (
-        frame.loc[0, "failure_reason"] == "vendor_error" and frame.loc[0, "combined_text"] is None,
-    )
+    assert frame.loc[0, "failure_reason"] == "vendor_error"
+    assert frame.loc[0, "combined_text"] is None
 
     # Even under the climate caller's max_errors=1, the next run tries again.
     retry = standard_site(FakeFirecrawl())
@@ -430,10 +429,8 @@ def test_a_requested_refetch_is_due_at_any_age_and_a_blocked_one_keeps_the_text(
 
     scrape(db, standard_site(FakeFirecrawl()))
     before = db.org().combined_text
-    assert (
-        delete_cached_urls([HOME], session=db.Session(), backend="firecrawl")["refetch_marked"]
-        == 1,
-    )
+    marked = delete_cached_urls([HOME], session=db.Session(), backend="firecrawl")
+    assert marked["refetch_marked"] == 1
     assert db.page(KEY_HOME).refetch_requested_at is not None
 
     # A vendor error does not answer the request: it stands for the next run.
@@ -876,7 +873,8 @@ def test_a_client_used_for_a_second_run_gets_a_new_run_id(db):
             clock=lambda: T0,
             credit_ceiling=100,
         )
-    assert len({r.run_id for r in db.all(ScrapeRun)}) == 2
+    run_ids = sorted(r.run_id for r in db.all(ScrapeRun))
+    assert len(set(run_ids)) == 2 and "fixed" in run_ids  # the first run keeps the client's id
 
 
 def test_a_subpage_vendor_error_is_retried_once_in_the_same_run(db):
@@ -898,7 +896,9 @@ def test_a_subpage_vendor_error_is_retried_once_in_the_same_run(db):
 
 def test_a_home_page_of_a_few_characters_is_not_stored_as_good_and_stays_due(db):
     """A 2xx home page with almost no text must not count as a good fetch."""
-    vendor = FakeFirecrawl().script(HOME, page(markdown='\\["', links=(), url=HOME + "/", source=HOME))
+    vendor = FakeFirecrawl().script(
+        HOME, page(markdown='\\["', links=(), url=HOME + "/", source=HOME)
+    )
     scrape(db, vendor)
     home = db.page(KEY_HOME)
     assert (home.text_quality, home.last_attempt_result) == ("empty", "unknown")
@@ -918,3 +918,106 @@ def test_the_sync_docstring_lists_every_keyword_of_the_async_form():
     keywords = [name for name, p in params.items() if p.kind is inspect.Parameter.KEYWORD_ONLY]
     missing = [name for name in keywords if f"{name} :" not in pl.scrape_websites_firecrawl.__doc__]
     assert keywords and missing == []
+
+
+# ---------------------------------------------------------------------------
+# Reading the pages back
+# ---------------------------------------------------------------------------
+
+
+def test_read_pages_returns_the_combined_pages_in_the_legacy_shape(db):
+    scrape(db, standard_site(FakeFirecrawl()))
+    pages = pl.read_firecrawl_pages([HOME + "/"], session=db.Session())
+
+    assert list(pages.columns) == list(pl.PAGE_COLUMNS)
+    assert list(pages["cleaned_key"]) == db.org().source_keys
+    assert set(pages["source"]) == {HOME + "/"}  # this call's spelling, as the combined frame
+    assert list(pages["type"]) == ["index", "page", "page", "page"]
+    assert set(pages["raw_html"]) == {""}
+    assert "home sentence 3" in pages["text"].iloc[0]
+    about = pages.set_index("subpath").loc["about"]
+    assert "about sentence 3" in about["text"]
+    assert (about["text_quality"], about["fetched_at"], about["run_id"]) == (
+        "ok",
+        T0,
+        db.org().run_id,
+    )
+
+
+def test_read_pages_keeps_the_last_good_text_of_a_page_whose_refetch_failed(db):
+    scrape(db, standard_site(FakeFirecrawl()))
+    later = T0 + dt.timedelta(days=100)
+    blocked = page(
+        markdown="Access denied", url=f"{HOME}/about", source=f"{HOME}/about", status=403
+    )
+    scrape(
+        db,
+        site(FakeFirecrawl(), about=blocked, team=md("team"), mission=md("mission")),
+        now=later,
+        max_age_days=30,
+    )
+    pages = pl.read_firecrawl_pages([HOME], session=db.Session()).set_index("subpath")
+
+    assert "about sentence 3" in pages.loc["about", "text"]
+    assert pages.loc["about", "fetched_at"] == T0
+    assert pages.loc["about", "last_attempt_result"] == "unknown"
+    assert pages.loc["team", "fetched_at"] == later
+
+
+def test_read_pages_returns_nothing_for_an_org_the_scrape_returns_as_null(db):
+    scrape(db, standard_site(FakeFirecrawl()))
+    vendor = FakeFirecrawl()
+    vendor.script(
+        "https://parked.example.com",
+        page(markdown="This domain is for sale. Buy this domain today.", links=()),
+    )
+    frame = scrape(db, vendor, urls=("https://parked.example.com",))
+    assert frame.loc[0, "combined_text"] is None
+
+    pages = pl.read_firecrawl_pages(
+        ["https://parked.example.com", "https://never-scraped.org", "", None],
+        session=db.Session(),
+    )
+    assert pages.empty and list(pages.columns) == list(pl.PAGE_COLUMNS)
+
+
+def test_read_all_pages_includes_pages_outside_the_combined_text_and_no_lookalikes(db):
+    scrape(db, standard_site(FakeFirecrawl()))
+    session = db.Session()
+    for key, subpath in ((f"{KEY_HOME}/old-page", "old-page"), ("wwwXexample.org/about", "about")):
+        session.add(
+            WebPagesScrapedV2(
+                cleaned_key=key,
+                home_url=HOME,
+                subpath=subpath,
+                page_type="page",
+                superseded_at=T0,
+                last_attempt_result="gone",
+            )
+        )
+    session.commit()
+    # "_" is a LIKE wildcard: an org keyed www_example.org must not read wwwXexample.org.
+    session.add(
+        WebPagesScrapedV2(
+            cleaned_key="www_example.org",
+            home_url="https://www_example.org",
+            subpath="/",
+            page_type="index",
+        )
+    )
+    session.commit()
+
+    pages = pl.read_firecrawl_pages([HOME], session=db.Session(), only_combined=False)
+    assert list(pages["cleaned_key"]) == [
+        KEY_HOME,
+        f"{KEY_HOME}/about",
+        f"{KEY_HOME}/mission",
+        f"{KEY_HOME}/old-page",
+        f"{KEY_HOME}/team",
+    ]
+    assert pages.set_index("subpath").loc["old-page", "text"] is None
+
+    lookalike = pl.read_firecrawl_pages(
+        ["https://www_example.org"], session=db.Session(), only_combined=False
+    )
+    assert list(lookalike["cleaned_key"]) == ["www_example.org"]
