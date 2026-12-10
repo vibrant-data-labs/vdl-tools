@@ -720,7 +720,8 @@ def _write_org_ids(
         The run's session.
     org_ids : mapping of str to iterable of tuple of (str, str)
         A home URL to its ``(id_type, id_value)`` pairs, spelled by
-        ``normalize_org_id`` before the write; blank ids are skipped.
+        ``normalize_org_id`` before the write; ids it rejects are skipped
+        and counted in a warning.
     sites : dict
         A home key to ``(source_url, final_host, run_id)``.
     now : datetime.datetime
@@ -731,15 +732,22 @@ def _write_org_ids(
     int
         The number of id-to-site links written.
     """
-    wanted = {}
+    wanted, rejected = {}, {}
     for url, pairs in org_ids.items():
         key = extract_website_name(url) if isinstance(url, str) else None
         if key not in sites:
             continue
         for id_type, id_value in pairs:
             normalized = normalize_org_id(id_type, id_value)
-            if normalized is not None:
+            if normalized is None:
+                rejected[id_type] = rejected.get(id_type, 0) + 1
+            else:
                 wanted[(*normalized, key)] = sites[key]
+    if rejected:
+        logger.warning(
+            "firecrawl: org ids not linked, not a valid id (normalize_org_id): %s",
+            rejected,
+        )
     for (id_type, id_value, key), (source_url, final_host, site_run_id) in wanted.items():
         row = session.get(OrgSiteKey, (id_type, id_value, key))
         if row is None:

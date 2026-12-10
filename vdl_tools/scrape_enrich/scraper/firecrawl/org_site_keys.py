@@ -15,7 +15,7 @@ site_for_org      the sites one id was linked to, newest ``last_seen`` first
 from __future__ import annotations
 
 import re
-from numbers import Integral
+from numbers import Integral, Real
 
 import pandas as pd
 from sqlalchemy import func
@@ -29,6 +29,9 @@ from vdl_tools.shared_tools.database_cache.database_models.web_scraping import (
 from vdl_tools.shared_tools.database_cache.database_utils import get_session
 
 EIN_DIGITS = 9
+# An integer column drops an EIN's leading zero; prefixes start at 01, so 8 digits is the least.
+EIN_MIN_DIGITS = 8
+_WHOLE_NUMBER = re.compile(r"^(\d+)\.0+$")  # "77.0": an id that went through a float column
 
 SITE_COLUMNS = (
     "id_type",
@@ -53,8 +56,9 @@ def normalize_org_id(id_type, id_value) -> tuple[str, str] | None:
         ``crunchbase``, ``ein``, ``nzi`` or another source; case and
         surrounding space are ignored.
     id_value : str, int or float
-        The id as the source frame holds it. A whole float (an id read
-        through a float column) is read as the integer.
+        The id as the source frame holds it. A whole float, or a string
+        such as ``"77.0"`` (an id read through a float column), is read as
+        the integer.
 
     Returns
     -------
@@ -62,20 +66,22 @@ def normalize_org_id(id_type, id_value) -> tuple[str, str] | None:
         ``(id_type, id_value)``: an EIN as its nine digits (dashes and
         spaces dropped, leading zeros an integer column lost put back), a
         Crunchbase uuid lowercase, any other id as its stripped string.
-        None for a blank type or value, an EIN with no digits or more than
-        nine, and a float that is not whole.
+        None for a blank type or value, an EIN that is not 8 or 9 digits or
+        is all zeros (a placeholder), and a number that is not whole.
     """
     id_type = str(id_type).strip().lower() if id_type is not None else ""
     if not id_type or id_value is None or isinstance(id_value, bool):
         return None
-    if isinstance(id_value, float):
+    if isinstance(id_value, Real) and not isinstance(id_value, Integral):
+        id_value = float(id_value)
         if id_value != id_value or not id_value.is_integer():  # NaN, or not an id
             return None
         id_value = int(id_value)
     value = str(int(id_value)) if isinstance(id_value, Integral) else str(id_value).strip()
+    value = _WHOLE_NUMBER.sub(r"\1", value)
     if id_type == "ein":
         value = re.sub(r"\D", "", value)
-        if not value or len(value) > EIN_DIGITS:
+        if not EIN_MIN_DIGITS <= len(value) <= EIN_DIGITS or not value.strip("0"):
             return None
         value = value.zfill(EIN_DIGITS)
     elif id_type == "crunchbase":
@@ -102,6 +108,8 @@ def site_for_org(
         The id in any spelling ``normalize_org_id`` accepts.
     session : sqlalchemy.orm.Session, optional
         A session on the v2 tables; one is opened from the config when None.
+        A session passed in is committed and closed on return, as
+        ``get_session`` does.
 
     Returns
     -------
@@ -146,7 +154,7 @@ def site_for_org(
                 OrgSiteKey.id_value == normalized[1],
             )
             .order_by(
-                OrgSiteKey.last_seen.desc(),
+                OrgSiteKey.last_seen.desc().nullslast(),
                 OrgSiteKey.cleaned_home_key,
             )
             .all()

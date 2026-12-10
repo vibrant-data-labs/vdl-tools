@@ -8,6 +8,7 @@ import datetime as dt
 
 import pytest
 
+from vdl_tools.scrape_enrich.scraper.firecrawl import pipeline as pl
 from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import (
     normalize_org_id,
     site_for_org,
@@ -52,6 +53,10 @@ def stored(db) -> dict:
         ("ein", 10114035, ("ein", "010114035")),  # an integer column lost the leading zero
         ("ein", 10114035.0, ("ein", "010114035")),  # and a float column
         ("ein", "12-34567890", None),  # ten digits: not an EIN
+        ("ein", "941234567.0", ("ein", "941234567")),  # stringified from a float column
+        ("ein", "0", None),  # placeholders, not EINs
+        ("ein", "00-0000000", None),
+        ("ein", "1234567", None),  # seven digits: too short even without a leading zero
         ("ein", "n/a", None),
         ("EIN", "94-1234567", ("ein", "941234567")),
         ("crunchbase", UUID.upper(), ("crunchbase", UUID)),
@@ -60,6 +65,8 @@ def stored(db) -> dict:
         ("nzi", 77.0, ("nzi", "77")),
         ("nzi", "77", ("nzi", "77")),
         ("nzi", 77.5, None),
+        ("nzi", "77.0", ("nzi", "77")),
+        ("nzi", "77.5", ("nzi", "77.5")),  # a string that is not a whole number is kept as given
         (
             "linkedin",
             " Fervo-Energy ",
@@ -79,9 +86,20 @@ def test_normalize_org_id(id_type, id_value, expected):
     assert normalize_org_id(id_type, id_value) == expected
 
 
-def test_the_pipeline_stores_ids_as_normalize_org_id_spells_them(db):
-    ids = {HOME: [("crunchbase", UUID.upper()), ("ein", "94-1234567"), ("nzi", 77), ("ein", "")]}
+def test_the_pipeline_stores_ids_as_normalize_org_id_spells_them(db, monkeypatch):
+    ids = {
+        HOME: [
+            ("crunchbase", UUID.upper()),
+            ("ein", "94-1234567"),
+            ("nzi", 77),
+            ("ein", ""),
+            ("ein", "00-0000000"),
+        ]
+    }
+    warnings = []
+    monkeypatch.setattr(pl.logger, "warning", lambda msg, *args: warnings.append(msg % args))
     scrape(db, standard_site(FakeFirecrawl()), org_ids=ids)
+    assert any("{'ein': 2}" in w for w in warnings)
     assert set(stored(db)) == {
         ("crunchbase", UUID, KEY_HOME),
         ("ein", "941234567", KEY_HOME),
