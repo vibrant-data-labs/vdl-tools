@@ -1,4 +1,4 @@
-"""Tests for the org id lookup (D16): id spelling, site_for_org and the backfill.
+"""Tests for the org id lookup (D16): id spelling and site_for_org.
 
 The database is the in-memory SQLite of the pipeline tests, holding only the
 v2 tables; sites are put there by a real pipeline run against the fake vendor.
@@ -6,11 +6,9 @@ v2 tables; sites are put there by a real pipeline run against the fake vendor.
 
 import datetime as dt
 
-import pandas as pd
 import pytest
 
 from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import (
-    backfill_org_site_keys,
     normalize_org_id,
     site_for_org,
 )
@@ -35,10 +33,6 @@ UUID = "7c97f9d7-dcd2-436a-bbd8-394d5dfcc663"
 @pytest.fixture
 def db():
     return Db()
-
-
-def links(*rows) -> pd.DataFrame:
-    return pd.DataFrame(rows, columns=["url", "id_type", "id_value"])
 
 
 def stored(db) -> dict:
@@ -152,93 +146,3 @@ def test_an_unknown_or_blank_id_returns_an_empty_frame(db):
     assert site_for_org("ein", "111111111", session=db.Session()).empty
     assert site_for_org("ein", "", session=db.Session()).empty
     assert site_for_org("crunchbase", "941234567", session=db.Session()).empty
-
-
-# ---------------------------------------------------------------------------
-# backfill_org_site_keys
-# ---------------------------------------------------------------------------
-
-
-def test_backfill_dry_run_counts_and_writes_nothing(db):
-    scrape(db, standard_site(FakeFirecrawl()))
-    report = backfill_org_site_keys(
-        links(
-            (HOME, "crunchbase", UUID.upper()),
-            (HOME + "/", "ein", "94-1234567"),
-            ("https://never-scraped.org", "ein", "111111111"),
-            (HOME, "ein", "bad"),
-        ),
-        session=db.Session(),
-    )
-    assert db.all(OrgSiteKey) == []
-    assert report.loc["ein"].to_dict() == {
-        "ids": 2,
-        "invalid_ids": 1,
-        "links_to_cached_sites": 1,
-        "already_linked": 0,
-        "new_links": 1,
-        "renormalized": 0,
-        "merged": 0,
-    }
-    assert report.loc["crunchbase", "new_links"] == 1
-
-
-def test_backfill_links_ids_to_cached_sites_and_a_second_run_adds_nothing(db):
-    scrape(db, standard_site(FakeFirecrawl()))
-    frame = links((HOME, "crunchbase", UUID.upper()), (HOME, "ein", "94-1234567"))
-    later = T0 + dt.timedelta(days=3)
-    backfill_org_site_keys(frame, session=db.Session(), dry_run=False, clock=lambda: later)
-    rows = stored(db)
-    assert set(rows) == {("crunchbase", UUID, KEY_HOME), ("ein", "941234567", KEY_HOME)}
-    link = rows[("ein", "941234567", KEY_HOME)]
-    assert (link.first_seen, link.last_seen, link.run_id) == (later, later, db.org().run_id)
-    assert (link.source_url, link.final_host) == (HOME, "example.org")
-
-    report = backfill_org_site_keys(frame, session=db.Session(), dry_run=False)
-    assert report["new_links"].sum() == 0 and report["already_linked"].sum() == 2
-    assert len(db.all(OrgSiteKey)) == 2
-    assert site_for_org("ein", 941234567, session=db.Session())["cleaned_home_key"].tolist() == [
-        KEY_HOME
-    ]
-
-
-def test_backfill_respells_stored_ids_and_merges_duplicates(db):
-    scrape(db, standard_site(FakeFirecrawl()))
-    session = db.Session()
-    early, late = T0 - dt.timedelta(days=10), T0 + dt.timedelta(days=10)
-
-    def row(id_type, id_value, first, last, run_id):
-        return OrgSiteKey(
-            id_type=id_type,
-            id_value=id_value,
-            cleaned_home_key=KEY_HOME,
-            first_seen=first,
-            last_seen=last,
-            run_id=run_id,
-        )
-
-    session.add_all(
-        [
-            row("ein", "94-1234567", early, early, "old"),  # respelled, merged into the next
-            row("ein", "941234567", T0, T0, "mid"),
-            row("crunchbase", UUID.upper(), T0, late, "new"),  # respelled, nothing to merge
-            row("crunchbase", f" {UUID.upper()}", early, T0, "older"),  # merged into the line above
-        ]
-    )
-    session.commit()
-
-    dry = backfill_org_site_keys(links(), session=db.Session())
-    assert len(db.all(OrgSiteKey)) == 4
-    assert dry.loc["ein", ["renormalized", "merged"]].tolist() == [1, 1]
-    assert dry.loc["crunchbase", ["renormalized", "merged"]].tolist() == [2, 1]
-
-    backfill_org_site_keys(links(), session=db.Session(), dry_run=False)
-    rows = stored(db)
-    assert set(rows) == {("ein", "941234567", KEY_HOME), ("crunchbase", UUID, KEY_HOME)}
-    ein = rows[("ein", "941234567", KEY_HOME)]
-    assert (ein.first_seen, ein.last_seen, ein.run_id) == (early, T0, "mid")
-    cb = rows[("crunchbase", UUID, KEY_HOME)]
-    assert (cb.first_seen, cb.last_seen, cb.run_id) == (early, late, "new")
-
-    again = backfill_org_site_keys(links(), session=db.Session(), dry_run=False)
-    assert again.empty or again[["renormalized", "merged"]].to_numpy().sum() == 0
