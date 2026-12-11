@@ -26,6 +26,17 @@ import pandas as pd
 from vdl_tools.shared_tools.why_not.spec import ClassifySpec, ProbeSpec, ServingSpec
 
 
+# URLs inside exception text can carry credentials in the query string (the Netzero Insights
+# login is POST /auth/login?email=...&password=..., and requests echoes the full URL in its
+# HTTPError). Reports get printed and shared, so drop every query string before storing an error.
+_URL_QUERY_RE = re.compile(r"(https?://[^\s?]+)\?\S*")
+
+
+def _redact(message: str) -> str:
+    """Error text with any URL query string replaced by '?<redacted>'."""
+    return _URL_QUERY_RE.sub(r"\1?<redacted>", message)
+
+
 def match_terms(text, terms: list[str]) -> list[str]:
     """Search terms found in ``text``.
 
@@ -138,7 +149,7 @@ def probe_crunchbase(probe: ProbeSpec, name, domain, uuid, terms: list[str], use
                     rows = session.execute(text(sql), params).mappings().all()
                 out["cache_hits"] = [cb_record(dict(r), probe, terms) for r in rows]
         except Exception as exc:  # noqa: BLE001
-            out["errors"].append(f"cb_organizations cache: {type(exc).__name__}: {exc}"[:300])
+            out["errors"].append(_redact(f"cb_organizations cache: {type(exc).__name__}: {exc}")[:300])
         if use_api and name and not out["cache_hits"]:
             try:
                 import vdl_tools.scrape_enrich.crunchbase.organizations_api_db as orgs_api
@@ -146,7 +157,7 @@ def probe_crunchbase(probe: ProbeSpec, name, domain, uuid, terms: list[str], use
                 if df is not None and len(df):
                     out["api_hits"] = [cb_record(r, probe, terms) for r in df.head(10).to_dict("records")]
             except Exception as exc:  # noqa: BLE001
-                out["errors"].append(f"Crunchbase API: {type(exc).__name__}: {exc}"[:300])
+                out["errors"].append(_redact(f"Crunchbase API: {type(exc).__name__}: {exc}")[:300])
         out["hits"] = out["cache_hits"] + out["api_hits"]
         return out
     return _timed(run)
@@ -179,7 +190,7 @@ def probe_nzi(name, terms: list[str]) -> dict:
                     "description": str(desc)[:600], "search_terms_matched": match_terms(desc, terms),
                 })
         except Exception as exc:  # noqa: BLE001
-            out["errors"].append(f"{type(exc).__name__}: {exc}"[:300])
+            out["errors"].append(_redact(f"{type(exc).__name__}: {exc}")[:300])
         return out
     return _timed(run)
 
@@ -202,7 +213,7 @@ def probe_gt(probe: ProbeSpec, name, domain, ein, terms: list[str], detail_top: 
             from vdl_tools.portfolio_comparison.gt_client import make_gt_client
             client = make_gt_client()
         except Exception as exc:  # noqa: BLE001
-            out["errors"].append(f"client: {type(exc).__name__}: {exc}"[:300])
+            out["errors"].append(_redact(f"client: {type(exc).__name__}: {exc}")[:300])
             return out
         hits = []
         for kwargs in ({"name": name, "url": domain or None, "ein": ein}, {"name": name}):
@@ -214,9 +225,9 @@ def probe_gt(probe: ProbeSpec, name, domain, ein, terms: list[str], detail_top: 
                 if hits:
                     break
             except ValueError as exc:
-                out["errors"].append(f"search_identity{tuple(kwargs)}: {exc}"[:200])
+                out["errors"].append(_redact(f"search_identity{tuple(kwargs)}: {exc}")[:200])
             except Exception as exc:  # noqa: BLE001
-                out["errors"].append(f"search_identity: {type(exc).__name__}: {exc}"[:300])
+                out["errors"].append(_redact(f"search_identity: {type(exc).__name__}: {exc}")[:300])
                 return out
         for i, h in enumerate(hits):
             fe = fmt_ein(h.ein)
@@ -230,7 +241,7 @@ def probe_gt(probe: ProbeSpec, name, domain, ein, terms: list[str], detail_top: 
                     rec["text_990"], rec["text_990_len"] = text[:600], len(text)
                     rec["search_terms_matched"] = match_terms(text, terms)
                 except Exception as exc:  # noqa: BLE001
-                    out["errors"].append(f"get_nonprofit {fe}: {type(exc).__name__}: {exc}"[:200])
+                    out["errors"].append(_redact(f"get_nonprofit {fe}: {type(exc).__name__}: {exc}")[:200])
                 try:
                     rows = client.get_basic_fields([h.ein], min_taxyear=2017)
                     by_year: dict[int, int] = {}
@@ -243,7 +254,7 @@ def probe_gt(probe: ProbeSpec, name, domain, ein, terms: list[str], detail_top: 
                         rec["floors"] = {label: max(by_year.values()) >= amount
                                          for label, amount in probe.nonprofit_floors.items()}
                 except Exception as exc:  # noqa: BLE001
-                    out["errors"].append(f"get_basic_fields {fe}: {type(exc).__name__}: {exc}"[:200])
+                    out["errors"].append(_redact(f"get_basic_fields {fe}: {type(exc).__name__}: {exc}")[:200])
             out["hits"].append(rec)
         return out
     return _timed(run)
@@ -279,7 +290,7 @@ def classify_relevance(classify: ClassifySpec, uid: str, text: str) -> dict:
             out["prediction"] = None if pred is None or pd.isna(pred) else int(pred)
             out["confidence"] = None if prob is None or pd.isna(prob) else float(prob)
         except Exception as exc:  # noqa: BLE001
-            out["errors"].append(f"{type(exc).__name__}: {exc}"[:300])
+            out["errors"].append(_redact(f"{type(exc).__name__}: {exc}")[:300])
         return out
     return _timed(run)
 
@@ -305,7 +316,7 @@ def live_db_check(serving: ServingSpec, schema: str, uid: str | None = None, nam
                 rows = session.execute(text(sql), params).mappings().all()
             out["rows"] = [dict(r) for r in rows]
         except Exception as exc:  # noqa: BLE001
-            out["errors"].append(f"{type(exc).__name__}: {exc}"[:300])
+            out["errors"].append(_redact(f"{type(exc).__name__}: {exc}")[:300])
         return out
     return _timed(run)
 
