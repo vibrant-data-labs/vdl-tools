@@ -7,7 +7,7 @@ import socket; socket.setdefaulttimeout(30)
 # from common: commonly used functions
 from vdl_tools.linkedin import org_loader as li
 from vdl_tools.linkedin.utils.linkedin_url import extract_linkedin_id
-from vdl_tools.scrape_enrich import website_quality
+from vdl_tools.scrape_enrich import display_name, website_quality
 from vdl_tools.scrape_enrich.website_junk_rules import is_junk_summary
 from vdl_tools.scrape_enrich.combine_crunchbase_candid_linkedin import combine_cb_cd_li
 from vdl_tools.scrape_enrich.scraper.scrape_websites import extract_website_name, scrape_websites_psql
@@ -61,7 +61,18 @@ def get_website_summaries(
     n_per_commit=N_PER_COMMIT,
     max_errors=1,
     max_scrape_websites_workers=MAX_SCRAPE_WEBSITES_WORKERS,
+    site_owner_check=None,
 ):
+    """Scrape each org's website and summarize the text.
+
+    ``site_owner_check``: ``display_name.pick_names`` arguments (``id_col``, ``name_col``, and
+    optionally ``dba_col``, ``final_host_col``, ``domain_cache``). When given, each org gets a
+    ``display_name`` and a ``site_owner`` before anything is summarized, and text from a site
+    that belongs to an acquirer or is unrelated (``display_name.OFF_SITE_OWNERS``) is kept out
+    of the org's ``Website Summary`` (D18). Needs ``use_combined``.
+    """
+    if site_owner_check and not use_combined:
+        raise ValueError("site_owner_check reads the combined text; pass use_combined=True")
     df_web, df = get_scraped_df(
         df,
         website_column_scrape=website_column_scrape,
@@ -73,6 +84,12 @@ def get_website_summaries(
         max_workers=max_scrape_websites_workers,
         max_errors=max_errors,
     )
+
+    off_site_orgs = set()
+    if site_owner_check:
+        df_web, df, off_site_orgs = check_site_owners(
+            df_web, df, website_column=canonical_website_column, **site_owner_check
+        )
 
     # Filter out short texts
     summaries = summarize_scraped_df(
@@ -95,8 +112,61 @@ def get_website_summaries(
     )
     summaries = {extract_website_name(k): v for k, v in summaries.items()}
     df['Website Summary'] = df['extracted_website_key'].map(summaries, None)
+    if off_site_orgs:
+        # Another org on the same site may own it, so the site was summarized; not for these.
+        df.loc[df[site_owner_check["id_col"]].astype(str).isin(off_site_orgs), 'Website Summary'] = None
 
     return summaries, df
+
+
+def check_site_owners(df_web, df, website_column, id_col, name_col, session=None, **pick_kwargs):
+    """Name each org and say who its website belongs to, before the text is summarized.
+
+    One ``display_name.pick_names`` call per org (cached), with the start of its scraped
+    text. Sites whose every org is off-site (an acquirer's or unrelated, see
+    ``display_name.OFF_SITE_OWNERS``) are dropped from ``df_web``, so they are not
+    summarized.
+
+    Returns
+    -------
+    tuple
+        ``df_web`` without those sites; ``df`` with ``display_name`` and ``site_owner``;
+        the set of ids (as str) of the off-site orgs.
+    """
+    keys = df[website_column].map(lambda url: extract_website_name(url) if coerced_bool(url) else None)
+    texts = dict(zip(df_web['home_url'].map(extract_website_name), df_web['combined_text'], strict=True))
+    rows = df.assign(scraped_text=keys.map(texts), _site_key=keys)
+    rows = rows[rows['scraped_text'].notna()]
+    if rows.empty:
+        return df_web, df.assign(display_name=None, site_owner=None), set()
+
+    def pick(session):
+        return display_name.pick_names(
+            rows, session, id_col, name_col,
+            site_owner=True, website_col=website_column, text_col='scraped_text', **pick_kwargs,
+        )
+
+    if session is None:
+        with get_session() as session:
+            picks = pick(session)
+    else:
+        picks = pick(session)
+
+    ids = df[id_col].astype(str)
+    df = df.assign(
+        display_name=ids.map(picks['display_name']),
+        site_owner=ids.map(picks['site_owner']),
+    )
+    off = rows[rows[id_col].astype(str).map(picks['site_owner']).isin(display_name.OFF_SITE_OWNERS)]
+    off_ids = set(off[id_col].astype(str))
+    kept_keys = set(rows.loc[~rows[id_col].astype(str).isin(off_ids), '_site_key'])
+    off_keys = set(off['_site_key']) - kept_keys
+    df_web = df_web[~df_web['home_url'].map(extract_website_name).isin(off_keys)]
+    logger.info(
+        "Site owners: %d of %d orgs with text are on a site that is not theirs; %d site(s) not summarized",
+        len(off_ids), len(rows), len(off_keys),
+    )
+    return df_web, df, off_ids
 
 
 def choose_longer_text(
@@ -477,6 +547,7 @@ def run_pipeline(
     website_domain_cache_uri=None,
     website_quality_decisions_path=None,
     website_quality_review_path=None,
+    site_owner_check=None,
 ):
     """Pure enrichment: scrape, summarize, classify, geocode, and write the meta artifact.
 
@@ -490,6 +561,10 @@ def run_pipeline(
     When ``website_domain_cache_uri`` is set (local or ``s3://``), the website
     quality gate blanks junk website content before the summary of summaries;
     ``website_quality_decisions_path`` and ``website_quality_review_path`` are optional.
+
+    ``site_owner_check`` (off by default): see ``get_website_summaries``; e.g.
+    ``{"id_col": "id", "name_col": "Organization"}``. It costs one cached model call per
+    org with website text.
     """
     log_major_step("loading pre-processed combined crunchbase + candid data")
     if enrich_input_uri:
@@ -553,6 +628,7 @@ def run_pipeline(
         max_workers=max_workers,
         n_per_commit=n_per_commit,
         max_errors=website_max_errors,
+        site_owner_check=site_owner_check,
     )
 
     df_relevant['extracted_website_key'] = df_relevant['Website'].apply(
