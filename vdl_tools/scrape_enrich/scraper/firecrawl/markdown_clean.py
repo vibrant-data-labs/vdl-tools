@@ -25,7 +25,8 @@ Per page, ``page_text(markdown)``:
    running the wall markers again on cleaned text calls real pages walls once
    cleaning has made them short.
 3. ``clean_markdown``: the stored, versioned per-page text (``parsed_html``).
-4. The thin check, on the cleaned text, by length alone.
+4. The length check, on the cleaned text: under ``EMPTY_TEXT_CHARS`` is
+   empty, under ``THIN_TEXT_CHARS`` is thin.
 
 Per org, ``org_text(source, pages)``:
 
@@ -37,6 +38,11 @@ Per org, ``org_text(source, pages)``:
 4. Verdict: a junk home page (parked, blocked, garbled) makes the org junk;
    otherwise the length check on the combined text. The markers already ran
    on every page, so they are not run again on the combined text.
+
+From stored rows, ``combine_org(source, pages)`` is the one entry point: it
+applies the status gate, runs ``page_text`` on each 2xx page and ``org_text``
+on the result, and returns both the per-page rows to store and the combined
+text. The pipeline and any backfill call it, never the steps by hand.
 
 Every function is pure and orders its output without iterating a set, so the
 same pages give byte-identical text on every run and machine. That is what
@@ -66,6 +72,14 @@ EXTRACTOR = f"firecrawl-md-v{CLEANER_VERSION}"
 # real organizations and bounds the pathological ones (one pilot site was
 # 1.01 million tokens raw).
 ORG_TOKEN_CAP = 8000
+
+# Cleaned text shorter than this is empty, not thin. In the pilot's 8,879 2xx
+# pages every thin page under 30 characters was junk ("share", "# Solutions",
+# "# Error 403: Forbidden", a 404 notice, a sign-in form); the first real text
+# was 46 characters. Thin counts as good text, so without the floor a page that
+# answered with three characters (toucanrescueranch.org, 2026-12-02 run) was
+# stored as a good fetch and never retried.
+EMPTY_TEXT_CHARS = 30
 
 # What scrape_websites_psql counts the combined text against when no summary
 # prompt is given. With the cap above the prompt never changes the output.
@@ -267,9 +281,21 @@ def clean_markdown(markdown: str | None) -> str:
 
 
 def length_verdict(text: str | None) -> str:
-    """empty, thin or ok by length alone, with ``text_quality``'s threshold."""
+    """Classify cleaned text by length alone.
+
+    Parameters
+    ----------
+    text : str or None
+        A page's cleaned text, or an org's combined text.
+
+    Returns
+    -------
+    str
+        ``empty`` under ``EMPTY_TEXT_CHARS``, ``thin`` under
+        ``text_quality.THIN_TEXT_CHARS``, else ``ok``.
+    """
     stripped = (text or "").strip()
-    if not stripped:
+    if len(stripped) < EMPTY_TEXT_CHARS:
         return "empty"
     return "thin" if len(stripped) < THIN_TEXT_CHARS else "ok"
 
@@ -415,3 +441,56 @@ def org_text(
         tokens=count_tokens(combined),
         tokens_before_cap=tokens_before,
     )
+
+
+# ---------------------------------------------------------------------------
+# From stored rows: the combine helper
+# ---------------------------------------------------------------------------
+
+HOME_PAGE_TYPE = "index"
+
+
+def is_2xx(status) -> bool:
+    """The status gate: the target's own status code is 2xx. None and NaN are not."""
+    return status is not None and status == status and 200 <= int(status) < 300
+
+
+@dataclass(frozen=True)
+class StoredPage:
+    """One page row as stored, before any text rule: the ``web_pages_scraped_v2``
+    columns the text is derived from."""
+
+    subpath: str
+    page_type: str               # HOME_PAGE_TYPE for the home page
+    status_code: int | None      # response_status_code: the target's own answer
+    markdown: str | None
+
+
+@dataclass(frozen=True)
+class CombinedOrg:
+    """What ``combine_org`` derives from an org's stored pages."""
+
+    org: OrgText                 # combined_text, text_quality, source_keys, extractor
+    pages: list                  # one OrgPage per 2xx page, in input order: parsed_html and text_quality
+
+
+def combine_org(
+    source: str,
+    pages: Iterable[StoredPage],
+    prompt_str: str = COUNTING_PROMPT,
+    max_tokens: int = ORG_TOKEN_CAP,
+) -> CombinedOrg:
+    """An org's stored pages to its combined text, in the order of plan section 5.4.
+
+    A page that fails the status gate gets no text and no verdict and is left
+    out of ``pages``; its row keeps an empty ``parsed_html``. Everything is
+    re-derived from ``markdown``, so the result never mixes cleaner versions
+    and is tagged ``EXTRACTOR`` as a whole.
+    """
+    org_pages = []
+    for page in pages:
+        if not is_2xx(page.status_code):
+            continue
+        result = page_text(page.markdown)
+        org_pages.append(OrgPage(page.subpath, page.page_type == HOME_PAGE_TYPE, result.verdict, result.text))
+    return CombinedOrg(org_text(source, org_pages, prompt_str, max_tokens), org_pages)

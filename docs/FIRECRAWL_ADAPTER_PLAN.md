@@ -1,7 +1,9 @@
 # Firecrawl scraping adapter: implementation plan
 
-Status: draft v2 for team discussion, 2026-10-22. Decision pending per the VDL rule that new
-tools get discussed before adoption.
+Status: adopted. Q1 was decided on 2026-11-04 (Zein): adopt Firecrawl behind the cache, on the
+D2, D3 and D9 evidence (Linear VIB-55). Q2 was decided the same day: full page everywhere
+(VIB-62). This is draft v2 of 2026-10-22, revised as decisions landed; the Linear spec is the
+canonical version.
 
 v2 incorporates the data-engineer and data-scientist reviews of v1 (same day). The main
 changes: vendor-error retry semantics, a working per-org token cap, text validation before
@@ -107,10 +109,11 @@ scrape_websites_firecrawl(urls, run_config)
   |     skip when parsed row is ok and fetched_at within max_age_days
   |
   |-- per org, bounded by one account-wide semaphore (25 Standard / 50 Growth) and rpm:
-  |     FirecrawlClient.scrape(home)        formats [markdown, links], onlyMainContent=false
+  |     FirecrawlClient.scrape(home)        formats [markdown, links], onlyMainContent=false,
+  |                                         skipTlsVerification=true (the vendor default flipped after the pilot)
   |     status gate on metadata.statusCode  non-2xx: store row, failure_reason, no subpages
   |     same_site_paths(links, final_host)  -> filter_links (deterministic, capped)
-  |     FirecrawlClient.scrape(subpage) x N onlyMainContent=true (pending Phase 5 result)
+  |     FirecrawlClient.scrape(subpage) x N same profile: onlyMainContent=false (Q2, full page everywhere, decided 2026-11-04)
   |     gate markers on plain text          parked / wall / blocked-by-extension
   |     clean_markdown -> parsed_html       versioned
   |     dedupe lines across pages, cap at 8k tokens, make_group_text -> combined_text
@@ -163,6 +166,7 @@ because `_format_scraped_sites` and the enrichment pipeline read `response_statu
 | `num_errors`, `fetched_at` | ours; see section 6 for what increments `num_errors`; `fetched_at` is the date of the stored text | |
 | `last_attempt_at`, `last_attempt_result`, `attempts_since_fetch` | the newest attempt, kept apart from the stored text; result is `ok`, `gone` (404, 410, dead host), `unknown` (blocked, 429, 5xx, vendor error) or `invalid_url` (section 6) | |
 | `superseded_at` | set when a newer home fetch no longer picks this page (section 6, subpages follow the home page) | |
+| `refetch_requested_at` | home rows: set by `delete_cached_urls(backend="firecrawl")` to ask for a fresh fetch at any age; cleared by the next attempt that reaches the site, so a blocked re-fetch keeps the text. `purge=True` deletes instead, for text that is itself wrong | |
 
 `web_pages_parsed_v2`: `cleaned_home_key` (PK), `home_url`, `run_id`, `combined_text`,
 `source_keys` (the page rows it was built from), `extractor`, `prompt_token_budget`,
@@ -172,9 +176,9 @@ stored text is the last known good).
 
 `web_pages_history_v2` (added 2026-10-22 at Zein's request): `cleaned_key`, `fetched_at`,
 `run_id`, `extractor`, `markdown`, `parsed_html`, `text_quality`. Written only when a newer
-good fetch replaces a page's text; one previous version kept per page, older ones removed
-under the #150 TTL policy. It is what makes a re-scrape safe: the old text is never the only
-copy.
+good fetch replaces a page's text; one previous version kept per page, replaced on write and
+removed with its page row (retention, section 6). It is what makes a re-scrape safe: the old
+text is never the only copy.
 
 `org_site_keys` (added 2026-10-22 at Zein's request): the link from a source org id to the
 site fetched for it, so a Crunchbase uuid, an EIN or an NZI id finds the cached site and text
@@ -310,7 +314,7 @@ the cause of today's empty extractions on div-only site builders; and the vendor
 comes from the rendered DOM, so it sees content our fallback never will. Raw HTML is also 164
 to 190 kB per page, about 75 GB across the cache, for nothing we would read.
 
-**Full page on the home page, main content only on subpages, pending Q2.** The simplest
+**Full page everywhere (Q2, decided 2026-11-04).** The simplest
 option, `onlyMainContent=true` everywhere, strips the navigation from the links array as well
 as from the text: on a Wix probe it returned 0 internal links against 8, and link recall
 against our own extraction fell from 0.93 to 0.31. Our subpage rules live on exactly those
@@ -320,7 +324,12 @@ subpage. Subpages do not need the links array, so main content there is pure gai
 holds. Phase 1's 60-URL main-content-only run showed about 26% less prose and 3 pages
 flipping to thin, which is why D9 measures sentence recall of the in-house text inside the
 main-content subpages before Q2 decides, rather than trusting the usable rate, which cannot
-tell a 36k-character text from a 10k one.
+tell a 36k-character text from a 10k one. D9 settled it on 199 orgs and 977 subpages fetched
+both ways the same day. Main content kept 0.961 of full page's sentence recall but turned
+2.5% of pages thin against a 2% bar. It sometimes dropped a whole page: a staff-bio page went
+from 29,814 characters to 10. It saved only about 2% of tokens after the cap, because the
+cleaner and dedupe already remove repeated navigation. Every request therefore sends
+`onlyMainContent: false`, explicitly, since Firecrawl's default is `true`.
 
 **Clean in our code, not with vendor options.** Vendor-side filtering is coarse and depends
 on each site's structure, and it would make the stored text depend on vendor behaviour we
@@ -446,8 +455,15 @@ reads: every step below "store" is a pure function of stored inputs and can be r
   alone produced 20 of them.
 - A credit stop (402) or auth failure (401) halts in-flight work and writes nothing for pages
   still in flight.
-- `SCRAPE_*` 500s are terminal (`dead`). Blank and malformed URLs are rejected before any
-  request as `invalid_url` with no credit spent.
+- `SCRAPE_*` codes are terminal (`dead`), whether Firecrawl sends them with a 500 or with a
+  200 and `success: false` (the pilot saw both for DNS failures); `SCRAPE_TIMEOUT` (408) is
+  the exception and is a `vendor_error`. A value that names no site is `invalid_url` before
+  any request, with no credit spent: blank, a placeholder, no dotted host, or a platform or
+  free-mail domain such as `facebook.com/org` or `gmail.com`, as `url_keys.website_domain`
+  judges it (decided 2026-11-04; the in-house path fetched those and hit a login wall, and
+  the org reaches the same fallback either way). Messy values `website_domain` can repair,
+  such as `www. example. org` or `info@example.org`, are fetched in the repaired form. A bad
+  top-level domain is left to Firecrawl's 400, which costs nothing and is also `invalid_url`.
 - The LinkedIn fallback in the enrichment pipeline keys off `failure_reason` and
   `text_quality` and skips `vendor_error`.
 - `max_age_days` on `fetched_at` defines "refresh": rows older than the cutoff are re-fetched,
@@ -488,8 +504,20 @@ reads: every step below "store" is a pure function of stored inputs and can be r
   rejected on 2026-10-23 as more machinery than the saving is worth.
 - A successful re-combine sets `num_errors = 0` (#228); the same one-line fix goes into the
   old path.
-- Retention: old `scrape_runs` and superseded page rows follow the TTL policy that the RDS
-  runbook (#150) requires.
+- Retention (decided 2026-11-13, VIB-52):
+  - `scrape_runs` rows are never deleted. Each is under 1 kB, and every page row's `run_id`
+    points at one; expiring them would save kilobytes and break the trace from a page to its
+    run, git sha and credits.
+  - `web_pages_history_v2` holds one previous version per page. The pipeline replaces it on
+    write, and it is removed when its page row is removed. It has no time limit.
+  - A page row whose `superseded_at` is more than 180 days old is deleted, with its history
+    row. 180 days is two retry windows, so the page has stayed unlinked through every refresh
+    in that time. If the site links it again, it is fetched again for one credit.
+  - Nothing else expires. Rows that are `gone` or `unknown` keep their last good text,
+    because the retry schedule still reads them.
+  - Enforcement is `prune_scrape_cache(superseded_days=180, dry_run=True)`, run by hand after
+    a refresh; it reports row counts before deleting. There is no scheduler. Built in D17
+    (VIB-183), after D10 measures how many rows are superseded and confirms the 180 days.
 
 ## 7. Work plan
 
@@ -497,9 +525,11 @@ Estimates are working days for one engineer who knows the pipeline.
 
 ### Phase 0: prerequisites, text rules and zero-credit validation (4 days plus waiting)
 
-- RDS per the runbook agreed on #150: `AllocatedStorage` to 250 (max 300), gp2 to gp3, and
-  a TTL policy. The volume was 182 of 200 GB in July; the sizes in section 4 do not fit
-  without it.
+- RDS headroom (#150, VIB-52). The volume was 182 of 200 GB in July with no autoscale.
+  Measured 2026-11-13: 300 GB allocated, about 59 GB free, and `MaxAllocatedStorage` raised
+  to 330 so the volume can no longer fill silently. The sizes in section 4 fit. The #150
+  pruning runbook is superseded by the plan to move the Giving Tuesday database to its own
+  server; gp2 to gp3 is optional. The retention policy is in section 6.
 - Firecrawl plan: Standard billed monthly ($99, 100k credits, 25 browsers, 500 rpm) is the
   resting plan and is active. Refresh months move to Growth or a top-up.
 - Merge PR #237 so the benchmark, the adapter notes and the `vendor_pilot` scripts are on
@@ -524,10 +554,9 @@ Estimates are working days for one engineer who knows the pipeline.
   cosine, taxonomy node Jaccard per level, relevance flips, and an LLM judge plus 50 human
   spot checks, oversampling the 173 rescues and the largest length ratios. Record the
   `CLEANER_VERSION` beside the result, so a later rule change is an explicit choice to re-run
-  this test or to lean on the Phase 5 gate. One limit to state up front: the phase 2
-  artifacts hold full-page subpages, so if Phase 5 picks main-content-only subpages the
-  production text differs from what was measured here; the Phase 5 gate re-measures the same
-  LLM outcomes on the production path for that reason. This is the number the team needs to
+  this test or to lean on the Phase 5 gate. The phase 2 artifacts hold full-page subpages,
+  which Q2 kept as the production setting, so the text measured here is the text production
+  fetches; the Phase 5 gate still re-measures the same LLM outcomes on the production path. This is the number the team needs to
   decide, not the fetch rate.
 
 ### Phase 1: Firecrawl client (2.5 days)
@@ -554,7 +583,8 @@ or defers to the Phase 5 gate; the PR says which.
 ORM models for `scrape_runs`, `WebPagesScrapedV2`, `WebPagesParsedV2`, `OrgSiteKey` and
 `WebPagesHistoryV2` (section 4); Alembic migration with the `drop_table` lines for `microapp_configs`, `microapp_domains` and
 `grantor_recipient_labeled_set` stripped; `delete_cached_urls(backend=...)` reaching the new
-tables with the existing tests run against both.
+tables with the existing tests run against both; on the Firecrawl tables it marks the home row
+for a re-fetch and deletes only with `purge=True`.
 
 ### Phase 4: per-org pipeline and id lookup (5 to 6 days)
 
@@ -581,8 +611,8 @@ that two ids on one site and one id on two historical sites both resolve.
 ### Phase 5: validation (3 days plus run time; about 10k credits)
 
 - About 200 orgs with main-content-only subpages (roughly 700 to 1,000 credits), scored on
-  sentence recall and duplicated-line share against the full-page run. Decide the subpage
-  setting on that.
+  sentence recall and duplicated-line share against the full-page run. Done as D9; Q2 decided
+  full page on it (2026-11-04).
 - The 2,000-org phase 2 sample through the production path. Hard gate before any refresh:
   usable at or above 85%, credits per org near 4.7, no 429s at the configured concurrency,
   and the paired LLM measures of Phase 0 within the noise floor.
@@ -602,13 +632,16 @@ reclassifying), `portfolio_comparison/enrichment/scrape.py` (the self-heal path'
 `website_quality.combined_texts` (must read the same table the summarizer read), and
 `notebooks/scraped_pages_exploration.py`.
 
-First refresh, two options for the team:
+First refresh: a full re-scrape (Q3, decided by Zein on 2026-12-08). Every CFT org is fetched
+through Firecrawl and nothing is read from the old tables, so no org mixes two extractors and the
+read-through path is not built. About 79k credits for 16.8k domains (section 9). Timing with a
+deliberate taxonomy refresh was not set. The two options that were on the table:
 
-- Read-through: reuse the old `web_pages_parsed` rows that are `ok` and within
+- Read-through (not chosen): reuse the old `web_pages_parsed` rows that are `ok` and within
   `max_age_days`, send only new, failed or stale orgs to Firecrawl. Captures most of the gain
   for a fraction of the credits and the re-summarization, at the cost of one refresh with two
   extractors across orgs.
-- Full re-scrape on the new extractor, timed to coincide with a deliberate taxonomy refresh,
+- Full re-scrape (chosen) on the new extractor, timed to coincide with a deliberate taxonomy refresh,
   since every org's summary, summary of summaries, taxonomy mapping and relevance call will
   re-run.
 
@@ -696,10 +729,11 @@ Storage: section 4. Compute: no browser or extractor runs locally; orchestration
 
 - The LLM outputs may shift even when the fetch is better. Phase 0's paired test decides
   whether the shift is noise or a change in what the tracker says about an org.
-- The subpage `onlyMainContent` setting is unmeasured; Phase 5 decides it on recall, not on
-  the usable rate.
-- First-refresh strategy (read-through versus full re-scrape with a taxonomy refresh) is a
-  team decision with a comparability cost either way.
+- The subpage `onlyMainContent` setting was measured in D9 and decided full page (Q2,
+  2026-11-04).
+- First-refresh strategy: decided 2026-12-08, full re-scrape. Every org's summary and
+  taxonomy mapping re-run at once, so tracker numbers before and after that refresh are not
+  directly comparable.
 - Page-selection churn: news and blog picks change between refreshes regardless of vendor;
   the deterministic sort removes the seed dependence but not the churn.
 - Exit path: Olostep with our own 404 detection, or self-hosted Firecrawl without its

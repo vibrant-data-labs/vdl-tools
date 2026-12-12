@@ -274,8 +274,15 @@ class NetZeroAPI:
                 response.raise_for_status()
             logger.info("Successfully authenticated with NetZero API")
         except requests.exceptions.RequestException as e:
-            logger.error(f"Failed to authenticate with NetZero API: {str(e)}")
-            raise
+            # Never log or re-raise str(e): requests puts the full request URL in it, and the v2
+            # login URL carries the password as a query param. Report the status code instead.
+            status = e.response.status_code if e.response is not None else "no response"
+            safe_msg = (f"Failed to authenticate with NetZero API: {type(e).__name__} "
+                        f"(HTTP {status}) at {self.base_url}/{self.endpoints['login']}")
+            logger.error(safe_msg)
+            # same exception type, so callers catching HTTPError still work; "from None"
+            # keeps the original (URL-bearing) exception out of the printed traceback
+            raise type(e)(safe_msg, response=e.response) from None
 
     def logout(self) -> None:
         """Logout from the API session."""

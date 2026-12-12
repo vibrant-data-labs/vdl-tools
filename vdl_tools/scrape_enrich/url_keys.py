@@ -1,4 +1,5 @@
-"""The two keys a website URL is reduced to. Use these; don't write another.
+"""The two keys a website URL is reduced to, and the form it is fetched in.
+Use these; don't write another.
 
 - ``extract_website_name``: the PAGE key (keeps ``www.``, case and path).
   Keys every row of the scrape cache, so its output must never change.
@@ -7,6 +8,13 @@
   the liveness cache. Repairs messy website fields; "" for platforms, free-mail
   and placeholders. ``https://www.Example.org/about`` -> ``example.org``,
   ``info@example.org`` -> ``example.org``, ``facebook.com/x`` -> ``""``
+- ``ensure_url_scheme``: the FETCH form, a scheme added when missing and
+  lowercased, everything else as given. ``WWW.Example.org/about`` ->
+  ``https://WWW.Example.org/about``
+- ``clean_website_path``: a SUBPAGE's part of its page key, appended to the
+  home page's key with a slash. ``/pages/contact/`` -> ``pages_contact``, so
+  the row is ``www.Example.org/pages_contact``. ``check_is_single_page_websites``
+  says which hosts (medium.com, linkedin.com, ...) get no subpages at all.
 """
 
 import re
@@ -60,6 +68,24 @@ def extract_website_name(value: str) -> str:
         return None
 
 
+def ensure_url_scheme(url: str) -> str:
+    """Ensure URL has a scheme (https:// by default).
+
+    This is necessary for urljoin to work correctly when constructing
+    internal page URLs from relative paths.
+    """
+    if not url:
+        return url
+    # Scheme check must be case-insensitive: 990-filing websites arrive as
+    # HTTPS://WWW.EXAMPLE.ORG and a case-sensitive check double-prefixes
+    # them (https://HTTPS://...). Normalize the scheme to lowercase too.
+    lowered = url.lower()
+    if not lowered.startswith(('http://', 'https://')):
+        return f'https://{url}'
+    scheme_len = lowered.index('://') + 3
+    return url[:scheme_len].lower() + url[scheme_len:]
+
+
 def website_domain(url) -> str:
     """The domain that identifies the org behind ``url``, or '' when it identifies nothing."""
     if not isinstance(url, str):
@@ -76,3 +102,79 @@ def website_domain(url) -> str:
     if "." not in host or host in PLATFORM_DOMAINS or host in FREE_MAIL:
         return ""
     return host
+
+
+# if the page from one of these websites is to be scraped
+# then the scraper should only take the first page
+SINGLE_PAGE_WEBSITES = [
+    'medium.com',
+    'facebook.com',
+    'linkedin.com',
+    'linktr.ee',
+    'about.me',
+    'wikipedia.org',
+    'github.com',
+    'scholar.google.com/',
+    'meetup.com',
+]
+
+
+BAD_URL_PATH_CHARS = '/?=&#@'
+
+
+def check_is_single_page_websites(url: str, single_page_websites: list = []):
+    """Whether a URL is on a host that gets no subpages.
+
+    Parameters
+    ----------
+    url : str
+        The URL to check.
+    single_page_websites : list of str, default []
+        Hosts to treat this way on top of ``SINGLE_PAGE_WEBSITES``.
+
+    Returns
+    -------
+    bool
+        True when any of the hosts appears in the lowercased URL.
+    """
+    return len([x for x in [*SINGLE_PAGE_WEBSITES, *single_page_websites] if x in url.lower()]) > 0
+
+
+def clean_website_path(value: str) -> str:
+    """Clean a website subpath into the part of a page's cache key after the home key.
+
+    Parameters
+    ----------
+    value : str
+        The subpath, with or without a leading or trailing slash.
+
+    Returns
+    -------
+    str or None
+        The cleaned path, or None when the value contains ``www`` or cannot
+        be cleaned.
+
+    Examples
+    --------
+    ``/pages/contact`` -> ``pages_contact``
+
+    ``/pages/contact/`` -> ``pages_contact``
+
+    ``/about-us`` -> ``about-us``
+
+    ``/page?page_title=about-us`` -> ``page_page_title_about-us``
+    """
+    if 'www' in value:
+        logger.warning(f"Invalid value because path contains 'www': {value}")
+        return None
+    try:
+        path = value.split('/', maxsplit=1)[1] if value.startswith('/') else value
+        path = path[:-1] if path.endswith('/') else path
+
+        for c in BAD_URL_PATH_CHARS:
+            path = path.replace(c, '_')
+
+        return path
+    except Exception as ex:
+        logger.warning(f'Error cleaning website path: {value}')
+        return None
