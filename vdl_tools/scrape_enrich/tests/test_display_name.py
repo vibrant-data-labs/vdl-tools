@@ -372,26 +372,43 @@ class OwnerPicker(AnswerPicker):
         return out
 
 
-def test_pick_names_keeps_the_owner_even_when_the_name_is_named_again(monkeypatch):
+def test_only_websites_that_end_up_elsewhere_are_asked_who_owns_them(monkeypatch):
     picker = OwnerPicker(
         {
+            (PROMPT_SHARED_SITE, "n"): ("Riverbend North", "high"),
+            (PROMPT_SHARED_SITE, "s"): ("Riverbend South", "high"),
             (display_name.PROMPT_SITE_OWNER, "x"): ("Somebody Else", "low"),
-            (display_name.PROMPT_SHARED_SITE_OWNER, "n"): ("Riverbend North", "high"),
-            (display_name.PROMPT_SHARED_SITE_OWNER, "s"): ("Riverbend South", "high"),
             (PROMPT_FILED_NAME, "x"): ("Harlow Youth Clubs", "high"),
         }
     )
-    picker.owners = {"x": "unrelated", "n": "own", "s": "own"}
+    picker.owners = {"x": "unrelated"}
     monkeypatch.setattr(display_name, "pick_display_names", picker)
-    out = display_name.pick_names(network(), None, "id", "Organization", site_owner=True, website_col="Website")
-    assert [c["prompt"] for c in picker.calls] == [
-        display_name.PROMPT_SITE_OWNER, display_name.PROMPT_SHARED_SITE_OWNER, PROMPT_FILED_NAME
+    rows = network().assign(Final=["riverbend.org", "www.riverbend.org", "nov.com"])
+    out = display_name.pick_names(
+        rows, None, "id", "Organization", site_owner=True, website_col="Website", final_host_col="Final"
+    )
+    assert [(c["prompt"], c["ids"]) for c in picker.calls] == [
+        (PROMPT_SHARED_SITE, ["n", "s"]), (display_name.PROMPT_SITE_OWNER, ["x"]), (PROMPT_FILED_NAME, ["x"])
     ]
+    plain, owner, filed = picker.calls
+    assert "model" not in plain and "model" not in filed
+    assert {k: owner[k] for k in display_name.SITE_OWNER_REQUEST} == display_name.SITE_OWNER_REQUEST
+    # The owner comes from the first answer even though its name was not used.
     assert out.sort_index().to_dict("index") == {
         "n": {"display_name": "Riverbend North", "site_owner": "own"},
         "s": {"display_name": "Riverbend South", "site_owner": "own"},
         "x": {"display_name": "Harlow Youth Clubs", "site_owner": "unrelated"},
     }
+
+
+def test_redirects_for_the_site_owner_can_come_from_the_domain_cache(monkeypatch):
+    picker = OwnerPicker({})
+    picker.owners = {}
+    monkeypatch.setattr(display_name, "pick_display_names", picker)
+    cache = {"old-harlow.org": {"final_domain": "nov.com"}}
+    display_name.pick_names(network(), None, "id", "Organization", site_owner=True, domain_cache=cache, website_col="Website")
+    asked = [c["ids"] for c in picker.calls if c["prompt"] == display_name.PROMPT_SITE_OWNER]
+    assert asked == [["x"]]
 
 
 def test_site_owner_needs_choose():

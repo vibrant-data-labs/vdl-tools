@@ -67,7 +67,9 @@ def get_website_summaries(
 
     ``site_owner_check``: ``display_name.pick_names`` arguments (``id_col``, ``name_col``, and
     optionally ``dba_col``, ``final_host_col``, ``domain_cache``). When given, each org gets a
-    ``display_name`` and a ``site_owner`` before anything is summarized, and text from a site
+    ``display_name`` and a ``site_owner`` before anything is summarized. Only websites that end
+    up on another domain (``final_host_col`` or ``domain_cache``) are asked who owns them; the
+    rest are ``"own"``. Text from a site
     that belongs to an acquirer or is unrelated (``display_name.OFF_SITE_OWNERS``) is kept out
     of the org's ``Website Summary`` (D18). Needs ``use_combined``.
     """
@@ -564,7 +566,9 @@ def run_pipeline(
 
     ``site_owner_check`` (off by default): see ``get_website_summaries``; e.g.
     ``{"id_col": "id", "name_col": "Organization"}``. It costs one cached model call per
-    org with website text.
+    org with website text: the cheap name model for most, and ``display_name.SITE_OWNER_REQUEST``
+    for websites that end up on another domain. Redirects come from the domain cache at
+    ``website_domain_cache_uri`` unless ``site_owner_check`` brings its own ``domain_cache``.
     """
     log_major_step("loading pre-processed combined crunchbase + candid data")
     if enrich_input_uri:
@@ -628,7 +632,10 @@ def run_pipeline(
         max_workers=max_workers,
         n_per_commit=n_per_commit,
         max_errors=website_max_errors,
-        site_owner_check=site_owner_check,
+        site_owner_check=(
+            {"domain_cache": website_quality.load_domain_cache(website_domain_cache_uri), **site_owner_check}
+            if site_owner_check and website_domain_cache_uri else site_owner_check
+        ),
     )
 
     df_relevant['extracted_website_key'] = df_relevant['Website'].apply(
