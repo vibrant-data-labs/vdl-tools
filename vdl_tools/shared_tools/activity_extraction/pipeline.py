@@ -199,6 +199,7 @@ def extract_frame(
         "schema_sha256": create_deterministic_sha256(prompt.response_model.model_json_schema()),
         "model": prompt.model,
         "reasoning": prompt.reasoning,
+        "api_backend": prompt.api_backend,
         "n_input_orgs": len(orgs),
         "n_activities": len(activities),
         "status_counts": org_frame.extraction_status.value_counts().to_dict(),

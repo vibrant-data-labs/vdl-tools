@@ -37,29 +37,47 @@ STATE_FIELDS = {
     "methods": "Methods",
 }
 
+# For activities extracted with GENERAL_EXTRACTION_PROMPT_V2: `subject` (what the work is
+# about, 1-3 words) takes the place of `sector`, which v2 no longer writes, and
+# `who_it_serves` is added. `specificity` is metadata for reports and is kept out of the
+# scored text. Changing these fields changes every cache_id, so all activities are
+# scored again.
+STATE_FIELDS_V2 = {
+    "activity": "Activity",
+    "what_happens": "What happens",
+    "subject": "Subject",
+    "aim": "Aim",
+    "methods": "Methods",
+    "who_carries_it_out": "Who carries it out",
+    "who_it_serves": "Who it serves",
+}
 
-def build_activity_subjects(activities):
+
+def build_activity_subjects(activities, state_fields=STATE_FIELDS):
     """Build JEV input text and stable mapping-cache identities from activity records.
 
     Parameters
     ----------
     activities : pandas.DataFrame
-        ``activity_id``, organization ``uid``, and the six fields in ``STATE_FIELDS``.
+        ``activity_id``, organization ``uid``, and the fields in ``state_fields``.
         Evidence, prominence, recurrence and extraction metadata are not scored.
+    state_fields : dict
+        ``field -> label`` written into the scored text, in order. ``STATE_FIELDS``
+        (default) for v1 extractions, ``STATE_FIELDS_V2`` for v2 extractions.
 
     Returns
     -------
     pandas.DataFrame
-        ``subject_id`` (the activity ID), ``state`` (six labelled fields), and
+        ``subject_id`` (the activity ID), ``state`` (the labelled fields), and
         ``cache_id`` (hash of organization UID and state). Cache identity is stable
         across extraction run labels and preserves previously cached JEV responses.
     """
-    if missing := {"activity_id", "uid", *STATE_FIELDS} - set(activities):
+    if missing := {"activity_id", "uid", *state_fields} - set(activities):
         raise ValueError(f"JEV activity subjects require columns: {sorted(missing)}")
     rows = []
     for row in activities.to_dict("records"):
         state = "\n".join(
-            f"{label}: {str(row[field]).strip()}" for field, label in STATE_FIELDS.items()
+            f"{label}: {str(row[field]).strip()}" for field, label in state_fields.items()
         )
         rows.append({
             "subject_id": row["activity_id"],

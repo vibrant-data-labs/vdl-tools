@@ -67,6 +67,7 @@ class InstructorPRC(PromptResponseCacheSQL):
         model=DEFAULT_MODEL,
         filter_by_model=False,
         store_results=True,
+        api_backend="openai",
     ):
         """Initialize the cache with a prompt and Pydantic response model.
 
@@ -94,6 +95,9 @@ class InstructorPRC(PromptResponseCacheSQL):
             If True, cache is scoped by model name. Default is False.
         store_results : bool, optional
             If True, persist responses to the database. Default is True.
+        api_backend : {"openai", "vercel", "baseten"}, optional
+            Where the model is served. Direct OpenAI by default; any other backend
+            enters the request hash, so its rows never mix with OpenAI's.
         """
         # If None or "" is passed in
         prompt_str_w_schema = self.build_prompt_str(prompt_str, response_model)
@@ -105,6 +109,7 @@ class InstructorPRC(PromptResponseCacheSQL):
             filter_by_model=filter_by_model,
             model=model,
             store_results=store_results,
+            api_backend=api_backend,
         )
         self.prompt_text = prompt_str
         self.response_model = response_model
@@ -213,7 +218,8 @@ class InstructorPRC(PromptResponseCacheSQL):
             text=text,
             model=self.model,
             text_format=self.response_model,
-            **kwargs,
+            # Adds api_backend for non-OpenAI backends; unchanged kwargs for OpenAI
+            **self._request_kwargs(kwargs),
         )
 
         return response

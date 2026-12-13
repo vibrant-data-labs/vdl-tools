@@ -56,7 +56,9 @@ class ExtractionPrompt:
     ``prompt_name`` labels the cache prompt; the cache identity itself is the prompt
     text plus ``response_model``'s JSON schema (see ``InstructorPRC``). ``org_labels``
     maps org-level profile fields to the labels used in the rendered Description;
-    fields not listed are labelled from their names.
+    fields not listed are labelled from their names. ``api_backend`` says where the
+    model is served ("openai", or "baseten" for open-weight models), and
+    ``max_output_tokens`` caps each response (None sends no cap).
     """
 
     text: str
@@ -65,6 +67,8 @@ class ExtractionPrompt:
     model: str
     reasoning: dict | None = None
     org_labels: dict[str, str] = field(default_factory=dict)
+    api_backend: str = "openai"
+    max_output_tokens: int | None = None
 
     @property
     def activity_model(self) -> type[BaseModel]:
@@ -245,6 +249,9 @@ def run_extraction_prompt(
     if not given_ids_texts:
         return {}
     api_kwargs = {"reasoning": prompt.reasoning} if prompt.reasoning else {}
+    # Only sent when set, so existing OpenAI requests (and their cache keys) are unchanged
+    if prompt.max_output_tokens:
+        api_kwargs["max_output_tokens"] = prompt.max_output_tokens
     with get_session() as session:
         cache = InstructorPRC(
             session=session,
@@ -255,6 +262,7 @@ def run_extraction_prompt(
             # Model identity is part of the key: a different model must never replay
             # another model's cached answers as its own.
             filter_by_model=True,
+            api_backend=prompt.api_backend,
         )
         logger.info("Reading cached extraction responses and requesting misses")
         profiles = cache.bulk_get_parsed(

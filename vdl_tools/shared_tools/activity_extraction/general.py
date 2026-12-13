@@ -25,10 +25,33 @@ cut the same way 0.780-0.804) fell within the range of two runs of either prompt
 example stays.
 
 ``GENERAL_EXTRACTION_PROMPT`` is the entry point; ``pipeline.extract_frame`` uses it by default.
+
+Version 2 (``GENERAL_EXTRACTION_PROMPT_V2``, 2026-12-12, not yet the default)
+---------------------------------------------------------------------------
+v1 with a few changes. The aim is free-text descriptions that cover what, why, how, who
+and where, so activities can be mapped to any taxonomy (about the what, the how, the who
+or the where), plus a little metadata for diagnosing poor matches. Categories such as
+"kind of work" are left to the taxonomies themselves.
+
+- ``subject`` replaces ``sector``: what the work is about, in 1 to 3 words ("battery
+  storage", "river restoration"), the same across organizations however the work is
+  done. A clear subject that repeats with no good match points to a missing entry.
+- ``specificity`` (Linear VIB-184): whether what_happens names a particular kind of
+  technology, practice, ecosystem or intervention, or only a broad area.
+- ``methods`` now means only how the work is done.
+- ``who_it_serves`` is new: the people, communities or customers the work is for.
+- Fields are ordered what, why, how, who, where; one added rule asks for "not
+  applicable" when a field does not fit the work and "not stated" when the source is
+  silent.
+
+Changing the prompt changes its cache identity, so every organization is extracted again
+under v2, and the mapping text built from it changes too (see ``STATE_FIELDS_V2`` in
+``taxonomy_mapping/activity_jev/activities.py``).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -234,4 +257,158 @@ GENERAL_EXTRACTION_PROMPT = ExtractionPrompt(
         "site_matches_organization": "Site matches organization",
         "site_match_evidence": "Site match evidence",
     },
+)
+
+
+
+# ---------------------------------------------------------------------------------------
+# Version 2: v1 with a small set of changes (see the module docstring).
+# Everything before "FOR EACH ACTIVITY, REPORT" is v1 unchanged. The field list is new,
+# and the RULES section gets one added sentence on "not applicable" vs "not stated".
+# ---------------------------------------------------------------------------------------
+
+# Fields are ordered what, why, how, who, where, then evidence and the coded ratings.
+# activity, what_happens, aim, who_carries_it_out, geography and the last four fields
+# keep v1's wording.
+V2_ACTIVITY_FIELDS = """\
+1. activity — a short noun phrase naming the work (at most 8 words).
+2. what_happens — 1-3 sentences: concretely what is done, with or for whom, at \
+what scale if the source gives one. Every claim must be stated in the source. \
+Use the source's own verbs (if it says the organization releases animals, do not \
+say it raises them), do not add methods, steps, customers, or scale the source \
+does not give, and leave the description short rather than fill it out.
+3. subject — WHAT the work is about, in 1 to 3 words (for example "river \
+restoration", "battery storage", "low-carbon cement", "affordable housing"). Ask: \
+if this work succeeds, what is there more of, or less of, in the world? Activities \
+about the same thing get the same subject however the work is done: planting \
+mangroves and funding mangrove planting are both "mangrove restoration". Name a \
+thing that is worked on or delivered, not an industry, a client group, an \
+audience, or a region. When the source is only general, give the general subject \
+it supports ("land conservation", "clean energy") rather than guess a more \
+specific one.
+4. specificity — how specifically what_happens names what the work is about:
+  - "specific": a particular kind of technology, practice, ecosystem, product, or \
+intervention (for example rooftop solar, cover cropping, heat pumps, seagrass beds).
+  - "area_only": only a field or broad goal (for example "habitat conservation", \
+"clean energy", "sustainable agriculture", "environmental education").
+  - "no_subject": only a process or role (for example "capacity building", \
+"stakeholder engagement").
+5. aim — The problem this activity addresses or the outcome it is ultimately \
+aimed at, however many links away, stated concretely: cutting emissions from a \
+named source, protecting a named habitat, getting a named group housed, fed, \
+treated, trained, or financed, changing a named policy, and so on. Ask what the \
+activity is ABOUT before concluding it aims at nothing: education, research, \
+convening, funding, and policy work usually have a subject, and that subject is \
+the aim. Write "no specific aim stated" where the work has no identifiable \
+subject. Do not manufacture one to fill the field.
+6. methods — HOW the organization does the work: its approach and any named \
+tools, instruments, or techniques (for example installs, manufactures, funds, \
+trains, litigates, green bonds, drone seeding, field surveys).
+7. who_carries_it_out — Does the organization carry out the work itself — its \
+own staff, crews, members, volunteers, or its own facilities and operations — or \
+does it enable someone else to do it, by funding, granting, investing, \
+advising, training, convening, campaigning, litigating, researching, setting \
+policy, or selling or supplying products, tools, and services that others use? \
+State which, in the source's own framing, and name who does the downstream work \
+if the source says. Funder/doer language is often ambiguous ("Foundation", \
+"supports", "through our partners", "we help"): when it is, say so explicitly \
+rather than resolving it.
+8. who_it_serves — The people, communities, customers, or clients the work is \
+for or reaches (for example smallholder farmers, low-income renters, utilities, \
+K-12 teachers), named as the source names them.
+9. geography — Named places, regions, states, or countries this activity covers.
+10. evidence — A verbatim phrase from the source, at most 25 words, that shows \
+the organization doing this work — not merely a mention of the topic. Copy it \
+exactly; do not join separate headings or phrases into one quote.
+11. certainty — "high" when the source states this explicitly, "medium" when it \
+is a clear inference, "low" when the signal is weak or the source is ambiguous. \
+Funder/doer ambiguity caps certainty at "medium".
+12. prominence — "core" when the activity is central to what the organization is \
+and does, "secondary" when it is a real part of its work but not central, \
+"minor" when it is peripheral or mentioned briefly.
+13. recurrence — "ongoing" for a continuing program, product, or service; \
+"recurring" for something repeated on a cycle (an annual event, seasonal camps); \
+"one_off" for a single event, campaign, or project; "past" when the source \
+presents it as completed or no longer running.
+
+"""
+
+# One sentence added to v1's RULES: tell "doesn't apply" apart from "source doesn't say"
+_V1_NOT_STATED_RULE = (
+    '- Never assert what the source does not support. "Not stated" is a correct '
+    "answer and is more useful than a guess.\n"
+)
+_V2_NOT_STATED_RULE = (
+    '- Never assert what the source does not support. "Not stated" is a correct '
+    "answer and is more useful than a guess. In the activity fields, write "
+    '"not applicable" when a field does not fit this kind of work (for example '
+    "who_it_serves for protecting a forest), and \"not stated\" when it fits but "
+    "the source does not say.\n"
+)
+
+# Split v1 into the part before its field list and the part after it
+_FIELDS_HEADING = "FOR EACH ACTIVITY, REPORT\n"
+_ORG_HEADING = "ALSO REPORT, FOR THE ORGANIZATION AS A WHOLE\n"
+_V1_HEAD, _, _v1_rest = GENERAL_PROMPT_TEXT.partition(_FIELDS_HEADING)
+_, _, _V1_TAIL = _v1_rest.partition(_ORG_HEADING)
+
+# Fail loudly if v1's rule wording ever changes and the replacement silently misses
+assert _V1_NOT_STATED_RULE in _V1_TAIL
+_V2_TAIL = _V1_TAIL.replace(_V1_NOT_STATED_RULE, _V2_NOT_STATED_RULE)
+
+GENERAL_PROMPT_TEXT_V2 = _V1_HEAD + _FIELDS_HEADING + V2_ACTIVITY_FIELDS + _ORG_HEADING + _V2_TAIL
+
+
+class GeneralActivityV2(BaseModel):
+    """One concrete line of work (v2): subject replaces sector; adds specificity and who it serves."""
+
+    activity: str = Field(description="Short noun phrase naming the work")
+    what_happens: str = Field(description="1-3 sentences on what is concretely done")
+    subject: str = Field(description="What the work is about, 1-3 words")
+    specificity: Literal["specific", "area_only", "no_subject"]
+    aim: str = Field(description="Problem addressed or outcome aimed at")
+    methods: str = Field(description="How the work is done: approach and named tools")
+    who_carries_it_out: str = Field(description="Does the work itself vs enables someone else")
+    who_it_serves: str = Field(description="People, communities, customers, or clients served")
+    geography: str = Field(description="Named places covered")
+    evidence: str = Field(description="Verbatim phrase showing the organization doing the work")
+    certainty: Literal["high", "medium", "low"]
+    prominence: Literal["core", "secondary", "minor"]
+    recurrence: Literal["ongoing", "recurring", "one_off", "past"]
+
+
+class GeneralActivityProfileV2(BaseModel):
+    """The activity-structured description of one organization (v2 activities)."""
+
+    summary: str
+    activities: list[GeneralActivityV2]
+    geographic_orientation_evidence: str
+    site_matches_organization: Literal["yes", "no", "unclear"]
+    site_match_evidence: str
+    coverage: Literal["thin", "adequate", "rich"]
+
+
+GENERAL_EXTRACTION_PROMPT_V2 = ExtractionPrompt(
+    text=GENERAL_PROMPT_TEXT_V2,
+    prompt_name="activity_extraction_general_v2",
+    response_model=GeneralActivityProfileV2,
+    # Same model and effort as v1 for the trial; the model for the full re-extraction is
+    # still to be chosen (an open-source model is planned).
+    model="gpt-5.4-mini",
+    reasoning={"effort": "medium"},
+    org_labels=GENERAL_EXTRACTION_PROMPT.org_labels,
+)
+
+
+# The same v2 prompt on DeepSeek V4.1 Flash, served by Baseten: the open-weight candidate
+# from docs/ACTIVITY_MODEL_BENCHMARK.md (benchmarked on v1; no decision taken). It runs
+# at Baseten's default reasoning, as in the benchmark. The output cap covers reasoning
+# tokens on Baseten, and the benchmark found lower caps cut long profiles short.
+# Model name and backend are both in the cache key, so its rows never mix with gpt-5.4-mini's.
+GENERAL_EXTRACTION_PROMPT_V2_DEEPSEEK = replace(
+    GENERAL_EXTRACTION_PROMPT_V2,
+    model="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    api_backend="baseten",
+    reasoning=None,
+    max_output_tokens=24_000,
 )
