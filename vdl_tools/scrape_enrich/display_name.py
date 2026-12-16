@@ -64,6 +64,7 @@ DEFAULT_MAX_TEXT_WORDS = 1000
 # reads what the page says ("formerly X", "a Y company"). On D10's 190 redirected orgs
 # (VIB-236) gpt-oss-120b matched DeepSeek V4 Pro's keep-or-drop on 168, V4.1 Flash on 177.
 # It reasons ~900 tokens per answer, so the 2,000-token default cut answers off.
+# Model choice across pipeline tasks: docs/LLM_MODEL_CHOICE.md.
 SITE_OWNER_REQUEST = {"model": "deepseek/deepseek-v4.1-flash", "max_output_tokens": 8000, "max_text_words": 300}
 MAX_SIBLINGS = 8
 
