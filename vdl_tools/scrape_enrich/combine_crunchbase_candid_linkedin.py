@@ -80,8 +80,7 @@ def combine_cb_cd_li(
     df_cb_cd,
     df_li_orgs_scraped,
     linkedin_url_column='LinkedIn',
-    original_website_column='Website_cb_cd',
-    website_column='Website',
+    linkedin_website_column='Website LinkedIn',
     hq_address_column='hq_address',
 ):
     #####################################################################
@@ -206,9 +205,12 @@ def combine_cb_cd_li(
     df_cb_cd_li['image_url'] = df_cb_cd_li['image'].fillna(df_cb_cd_li['logo'])
     df_cb_cd_li.drop(['image'], axis=1, inplace=True)
 
-    # fill missing  LI website with CB / CD website
-    df_cb_cd_li[website_column] = df_cb_cd_li['website'].fillna(df_cb_cd_li[original_website_column])
-    df_cb_cd_li.drop(['website'], axis=1, inplace=True)
+    # `Website` was chosen before this, by get_website_summaries, and the website summary
+    # and extracted_website_key come from it: the source URL, or LinkedIn's site when the source
+    # is blank or failed to scrape. Replacing it with LinkedIn's site here left the link and the
+    # summary on different sites. LinkedIn's site is kept as its own column.
+    if 'website' in df_cb_cd_li:
+        df_cb_cd_li.rename(columns={'website': linkedin_website_column}, inplace=True)
 
     # # clean all tag columns of empty's and dupes
     # # TODO: remove this once we finalize all data to JSON and do it in prepare_crunchbase and prepare_candid
