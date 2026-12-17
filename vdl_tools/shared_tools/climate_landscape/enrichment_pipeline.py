@@ -65,8 +65,8 @@ def get_website_summaries(
 ):
     """Scrape each org's website and summarize the text.
 
-    ``site_owner_check``: ``display_name.pick_names`` arguments (``id_col``, ``name_col``, and
-    optionally ``dba_col``, ``final_host_col``, ``domain_cache``). When given, each org gets a
+    ``site_owner_check``: ``display_name.pick_names`` arguments: ``id_col``, ``name_col``,
+    ``final_host_col`` (a column of ``df``) or ``domain_cache``, and optionally ``dba_col``. When given, each org gets a
     ``display_name`` and a ``site_owner`` before anything is summarized. Only websites that end
     up on another domain (``final_host_col`` or ``domain_cache``) are asked who owns them; the
     rest are ``"own"``. Text from a site
@@ -75,6 +75,9 @@ def get_website_summaries(
     """
     if site_owner_check and not use_combined:
         raise ValueError("site_owner_check reads the combined text; pass use_combined=True")
+    if site_owner_check and not {"final_host_col", "domain_cache"} & set(site_owner_check):
+        # Without either, every website counts as the org's own and nobody is asked.
+        raise ValueError("site_owner_check needs final_host_col or domain_cache to find redirects")
     df_web, df = get_scraped_df(
         df,
         website_column_scrape=website_column_scrape,
@@ -169,19 +172,6 @@ def check_site_owners(df_web, df, website_column, id_col, name_col, session=None
         len(off_ids), len(rows), len(off_keys),
     )
     return df_web, df, off_ids
-
-
-def with_domain_cache(site_owner_check, df, domain_cache_uri):
-    """``site_owner_check`` with a ``domain_cache`` that knows where ``df``'s websites end up.
-
-    Resolves the domains the shared cache lacks or holds past ``CACHE_VALID_DAYS`` first
-    (free HTTP checks, saved to the cache the website quality gate reads later), so an org
-    new since the last run is not taken for its website's owner unasked. A ``domain_cache``
-    already in ``site_owner_check`` wins. Unchanged when the check is off or there is no cache.
-    """
-    if not site_owner_check or not domain_cache_uri:
-        return site_owner_check
-    return {"domain_cache": website_quality.resolve_for_frame(df, domain_cache_uri), **site_owner_check}
 
 
 def choose_longer_text(
@@ -580,9 +570,10 @@ def run_pipeline(
     ``site_owner_check`` (off by default): see ``get_website_summaries``; e.g.
     ``{"id_col": "id", "name_col": "Organization"}``. It costs one cached model call per
     org with website text: the cheap name model for most, and ``display_name.SITE_OWNER_REQUEST``
-    for websites that end up on another domain. Redirects come from the domain cache at
-    ``website_domain_cache_uri``, resolved for this run's websites first (``with_domain_cache``),
-    unless ``site_owner_check`` brings its own ``domain_cache``.
+    for websites that end up on another domain. Where each website ends up comes from
+    ``site_owner_check``'s ``final_host_col`` or ``domain_cache``. CFT turns it on in Phase 6 of
+    docs/FIRECRAWL_ADAPTER_PLAN.md, with ``final_host`` from the new scrape tables, not the S3
+    domain cache, whose redirect half D15 retires.
     """
     log_major_step("loading pre-processed combined crunchbase + candid data")
     if enrich_input_uri:
@@ -646,7 +637,7 @@ def run_pipeline(
         max_workers=max_workers,
         n_per_commit=n_per_commit,
         max_errors=website_max_errors,
-        site_owner_check=with_domain_cache(site_owner_check, df_relevant, website_domain_cache_uri),
+        site_owner_check=site_owner_check,
     )
 
     df_relevant['extracted_website_key'] = df_relevant['Website'].apply(

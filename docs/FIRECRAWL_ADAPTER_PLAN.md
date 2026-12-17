@@ -632,6 +632,11 @@ reclassifying), `portfolio_comparison/enrichment/scrape.py` (the self-heal path'
 `website_quality.combined_texts` (must read the same table the summarizer read), and
 `notebooks/scraped_pages_exploration.py`.
 
+D18's site-owner check (`site_owner_check`, VIB-236) is turned on for CFT in the
+`enrichment_pipeline.py` reader change, fed `final_host` from the new tables as `final_host_col`,
+not the S3 domain cache. The re-scrape regenerates every summary, so it applies to all of them
+at once (Zein, 2026-12-17).
+
 First refresh: a full re-scrape (Q3, decided by Zein on 2026-12-08). Every CFT org is fetched
 through Firecrawl and nothing is read from the old tables, so no org mixes two extractors and the
 read-through path is not built. About 79k credits for 16.8k domains (section 9). Timing with a

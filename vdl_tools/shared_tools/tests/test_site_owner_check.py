@@ -27,6 +27,9 @@ def _orgs():
     })
 
 
+CHECK = {"id_col": "id", "name_col": "Organization", "final_host_col": "Final"}
+
+
 @pytest.fixture
 def stubs(monkeypatch):
     calls = {"picked": None, "summarized": None}
@@ -55,7 +58,7 @@ def stubs(monkeypatch):
 
 
 def test_off_site_text_is_not_summarized_and_shared_sites_blank_only_the_off_site_org(stubs):
-    _, df = ep.get_website_summaries(_orgs(), site_owner_check={"id_col": "id", "name_col": "Organization"})
+    _, df = ep.get_website_summaries(_orgs(), site_owner_check=CHECK)
     # Only orgs with scraped text are asked.
     assert stubs["picked"] == ["keystone", "north", "pila", "solar", "south"]
     # Keystone (acquirer) and SolarSkyrise (unrelated) are not summarized; riverbend.org is,
@@ -79,25 +82,10 @@ def test_without_the_check_nothing_changes(stubs):
 
 def test_the_check_needs_combined_text(stubs):
     with pytest.raises(ValueError):
-        ep.get_website_summaries(_orgs(), use_combined=False, site_owner_check={"id_col": "id", "name_col": "Organization"})
+        ep.get_website_summaries(_orgs(), use_combined=False, site_owner_check=CHECK)
 
 
-def test_run_pipeline_resolves_this_runs_redirects_before_the_check(monkeypatch):
-    seen = {}
 
-    def resolve_for_frame(df, uri):
-        seen["resolved"] = (sorted(df["id"]), uri)
-        return {"keystonetowersystems.com": {"final_domain": "acquirer.com"}}
-
-    monkeypatch.setattr(ep.website_quality, "resolve_for_frame", resolve_for_frame)
-    check = ep.with_domain_cache({"id_col": "id", "name_col": "Organization"}, _orgs(), "s3://bucket/cache.parquet")
-    assert seen["resolved"] == (sorted(_orgs()["id"]), "s3://bucket/cache.parquet")
-    assert check["domain_cache"]["keystonetowersystems.com"]["final_domain"] == "acquirer.com"
-    assert check["id_col"] == "id"
-
-
-def test_a_domain_cache_in_the_check_wins_and_no_cache_or_check_changes_nothing(monkeypatch):
-    monkeypatch.setattr(ep.website_quality, "resolve_for_frame", lambda df, uri: {"from": "run"})
-    assert ep.with_domain_cache({"id_col": "id", "domain_cache": {"mine": {}}}, _orgs(), "uri")["domain_cache"] == {"mine": {}}
-    assert ep.with_domain_cache({"id_col": "id"}, _orgs(), None) == {"id_col": "id"}
-    assert ep.with_domain_cache(None, _orgs(), "uri") is None
+def test_the_check_needs_somewhere_to_find_redirects(stubs):
+    with pytest.raises(ValueError, match="final_host_col or domain_cache"):
+        ep.get_website_summaries(_orgs(), site_owner_check={"id_col": "id", "name_col": "Organization"})
