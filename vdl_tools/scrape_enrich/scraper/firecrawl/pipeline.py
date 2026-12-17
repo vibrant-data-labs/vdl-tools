@@ -120,7 +120,10 @@ from vdl_tools.shared_tools.tools.logger import logger
 from vdl_tools.shared_tools.web_summarization.page_choice.choose_pages import filter_links
 from vdl_tools.shared_tools.web_summarization.page_choice.constants import PATHS_TO_KEEP
 
-CREDITS_PER_ORG = 4.67  # phase 2 of the pilot: 9,348 credits for 2,000 orgs
+# Dry-run estimate per org due. Pilot phase 2 (CFT, mostly companies): 4.67 (9,348 credits for 2,000 orgs).
+# D11 (ed_tracker, mostly nonprofits): 6.37 (6,463 credits for 1,015 orgs, 6.4 pages each), and 4.67
+# undershot it by 30%, so the run hit its ceiling. The higher figure keeps a ceiling from the dry run safe.
+CREDITS_PER_ORG = 6.4
 MAX_ERRORS = 5  # scrape_websites_psql's default
 MAX_PER_SUBPATH = 6  # scrape_websites_psql's default
 RETRY_FAILED_AFTER_DAYS = 90  # the window website_quality trusts a liveness answer for
