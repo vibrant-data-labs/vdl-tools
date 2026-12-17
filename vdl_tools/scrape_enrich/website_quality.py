@@ -325,8 +325,8 @@ def website_evidence(df, domain_cache, scraped=None, id_col="id"):
             lambda m: "" if not m else "free_mail" if m in FREE_MAIL else "own_domain"
         ),
         "scraped_chars": text.map(lambda t: len(t[0]) if t else None),
-        # A v2 entry carries the verdict the scrape stored; an in-house one is classified here.
-        "text_quality": text.map(lambda t: (t[2] if len(t) > 2 else classify_text_quality(*t)) if t else ""),
+        # A v2 entry carries the verdict the scrape stored; an in-house one, or a v2 one without, is classified here.
+        "text_quality": text.map(lambda t: ((t[2] if len(t) > 2 else "") or classify_text_quality(t[0], t[1])) if t else ""),
         "has_summary": summary.str.strip().ne(""),
         "parked_summary": summary.map(is_parked_summary),
         "gambling": [

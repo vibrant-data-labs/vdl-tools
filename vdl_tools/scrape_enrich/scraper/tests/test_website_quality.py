@@ -170,3 +170,11 @@ def test_with_firecrawl_the_scrape_is_the_liveness_check(monkeypatch):
 
     action = decisions.set_index("id")["action"]
     assert action["read"] == "" and action["failed"] == "remove_url"
+
+
+def test_a_v2_entry_without_a_stored_verdict_is_classified():
+    df = pd.DataFrame({
+        "id": ["v2"], "Website": ["https://v2.org"], "extracted_website_key": ["v2.org"], "Website Summary": [""],
+    })
+    evidence = wq.website_evidence(df, {}, {"v2.org": ("", 3, "")})
+    assert evidence.loc[0, "text_quality"] == wq.classify_text_quality("", 3)

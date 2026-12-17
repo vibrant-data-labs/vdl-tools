@@ -170,3 +170,19 @@ def test_linkedin_sites_already_tried_this_run_are_not_scraped_again(stubs, monk
     assert second["urls"] == [LINKEDIN_SITE]  # dead.org and parked.org were tried by the first
     website = df.set_index("id")["Website"]
     assert website["dead"] == "http://www.dead.org/" and website["parked"] == "https://parked.org"
+
+
+def test_no_source_urls_means_no_scrape_and_no_crash(stubs):
+    orgs = _orgs().assign(Website_cb_cd=None, LinkedIn=None)
+
+    df_web, df = ep.get_scraped_df(orgs, firecrawl=FIRECRAWL)
+
+    assert stubs["scrapes"] == [] and df_web.empty and df["final_host"].isna().all()
+
+
+def test_final_host_falls_back_to_the_scraped_source_when_website_arrived_different(stubs):
+    orgs = _orgs().assign(Website=lambda d: d["Website_cb_cd"].replace({"https://moved.org": "https://moved-old.org"}))
+
+    _, df = ep.get_scraped_df(orgs, firecrawl=FIRECRAWL)
+
+    assert df.set_index("id").loc["moved", "final_host"] == "acquirer.com"

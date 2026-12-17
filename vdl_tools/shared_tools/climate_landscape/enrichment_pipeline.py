@@ -340,6 +340,13 @@ def get_scraped_df(
     return df_web_success, df
 
 
+# The columns of scrape_websites_firecrawl's frame that this module reads.
+FIRECRAWL_FRAME_COLUMNS = [
+    'home_url', 'combined_text', 'text_quality', 'num_errors', 'last_attempt_result',
+    'failure_reason', 'final_host',
+]
+
+
 def _utcnow():
     """Naive UTC now, the clock ``scrape_runs.started_at`` is written in."""
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
@@ -425,6 +432,8 @@ def get_scraped_df_firecrawl(
 
     def scrape(url_column, mask, credit_ceiling):
         rows = df[mask & df[url_column].map(coerced_bool)]
+        if rows.empty:  # scrape_websites_firecrawl([]) returns a frame with no columns
+            return pd.DataFrame(columns=FIRECRAWL_FRAME_COLUMNS)
         return scrape_websites_firecrawl(
             rows[url_column].tolist(),
             credit_ceiling=credit_ceiling,
@@ -476,18 +485,21 @@ def get_scraped_df_firecrawl(
         tried = set(df_web['home_url'].map(site))
         new_site = fallback & ~df[canonical_website_column].map(site).isin(tried)
         logger.info("Websites: LinkedIn gave %d of %d orgs a site not tried this run", int(new_site.sum()), int(fallback.sum()))
-        left = ceiling - credits_used_since(since)
-        if not new_site.any():
-            pass
-        elif left > 0:
-            frames.append(scrape(canonical_website_column, new_site, left))
-        else:
-            logger.warning("Websites: credit ceiling reached; LinkedIn's sites are not scraped this run")
+        if new_site.any():
+            left = ceiling - credits_used_since(since)
+            if left > 0:
+                frames.append(scrape(canonical_website_column, new_site, left))
+            else:
+                logger.warning("Websites: credit ceiling reached; LinkedIn's sites are not scraped this run")
 
     final_host = {}
     for frame in frames:
         final_host.update(zip(frame['home_url'].map(key), frame['final_host'], strict=True))
-    df['final_host'] = df[canonical_website_column].map(key).map(final_host)
+    # By the chosen website; an org whose Website arrived different from the scraped source
+    # falls back to the source's host.
+    df['final_host'] = df[canonical_website_column].map(key).map(final_host).fillna(
+        df[website_column_scrape].map(key).map(final_host)
+    )
 
     df_web = pd.concat(frames, ignore_index=True)
     df_web = df_web[df_web['combined_text'].notna()].drop_duplicates('home_url')
@@ -780,8 +792,8 @@ def run_pipeline(
 
     def firecrawl_left():
         """``firecrawl`` with what is left of its credit ceiling, or None."""
-        if firecrawl is None:
-            return None
+        if firecrawl is None or "credit_ceiling" not in firecrawl:
+            return firecrawl  # get_scraped_df_firecrawl says what is missing
         left = firecrawl.get("credit_ceiling", 0) - credits_used_since(run_started)
         if left <= 0:
             raise RuntimeError(
