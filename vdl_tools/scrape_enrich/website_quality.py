@@ -24,7 +24,10 @@ from vdl_tools.scrape_enrich.scraper.async_scraper import BROWSER_HEADERS
 from vdl_tools.scrape_enrich.scraper.text_quality import classify_text_quality
 from vdl_tools.scrape_enrich.url_keys import FREE_MAIL, website_domain
 from vdl_tools.scrape_enrich.website_junk_rules import is_gambling, is_parked_summary
-from vdl_tools.shared_tools.database_cache.database_models.web_scraping import WebPagesParsed
+from vdl_tools.shared_tools.database_cache.database_models.web_scraping import (
+    WebPagesParsed,
+    WebPagesParsedV2,
+)
 from vdl_tools.shared_tools.database_cache.database_utils import get_session
 from vdl_tools.shared_tools.parquet_cache import read_dataframe, write_dataframe
 from vdl_tools.shared_tools.tools.logger import logger
@@ -279,6 +282,26 @@ def combined_texts(keys, session):
     return out
 
 
+def combined_texts_v2(keys, session):
+    """``extracted_website_key -> (combined_text, num_errors, text_quality)`` from the v2 tables.
+
+    What the summarizer read when the pipeline scraped through Firecrawl, with the verdict the
+    scrape stored, so the gate judges the same text by the same verdict instead of reclassifying.
+    """
+    keys = sorted({k for k in keys if k})
+    out = {}
+    for i in range(0, len(keys), SCRAPE_KEY_CHUNK):
+        chunk = keys[i:i + SCRAPE_KEY_CHUNK]
+        for row in session.query(
+            WebPagesParsedV2.cleaned_home_key,
+            WebPagesParsedV2.combined_text,
+            WebPagesParsedV2.num_errors,
+            WebPagesParsedV2.text_quality,
+        ).filter(WebPagesParsedV2.cleaned_home_key.in_(chunk)):
+            out[row.cleaned_home_key] = (row.combined_text or "", row.num_errors or 0, row.text_quality or "")
+    return out
+
+
 def website_evidence(df, domain_cache, scraped=None, id_col="id"):
     """One row per org: everything known about its website, before any decision."""
     scraped = scraped or {}
@@ -302,7 +325,8 @@ def website_evidence(df, domain_cache, scraped=None, id_col="id"):
             lambda m: "" if not m else "free_mail" if m in FREE_MAIL else "own_domain"
         ),
         "scraped_chars": text.map(lambda t: len(t[0]) if t else None),
-        "text_quality": text.map(lambda t: classify_text_quality(*t) if t else ""),
+        # A v2 entry carries the verdict the scrape stored; an in-house one is classified here.
+        "text_quality": text.map(lambda t: (t[2] if len(t) > 2 else classify_text_quality(*t)) if t else ""),
         "has_summary": summary.str.strip().ne(""),
         "parked_summary": summary.map(is_parked_summary),
         "gambling": [
@@ -498,8 +522,13 @@ def gate_websites(
     resolve=True,
     dry_run=False,
     fresh_check=True,
+    scrape_backend="inhouse",
 ):
     """Find junk websites by rule and act on them. Returns ``(df, decisions)``.
+
+    ``scrape_backend``: where the summarizer's text came from, ``"inhouse"`` (the
+    ``web_pages_parsed`` table) or ``"firecrawl"`` (``web_pages_parsed_v2``, with its stored
+    verdict). The gate must judge the text the summarizer read.
 
     ``domain_cache_uri``: the shared domain cache (local or ``s3://``).
     ``decisions_path``: the curated decisions CSV; ``review_path``: the review
@@ -512,7 +541,8 @@ def gate_websites(
         else load_domain_cache(domain_cache_uri)
     )
     with get_session() as session:
-        scraped = combined_texts(df.get("extracted_website_key", pd.Series(dtype=str)), session)
+        read = {"inhouse": combined_texts, "firecrawl": combined_texts_v2}[scrape_backend]
+        scraped = read(df.get("extracted_website_key", pd.Series(dtype=str)), session)
 
     evidence = website_evidence(df, cache, scraped, id_col=id_col)
     if fresh_check:

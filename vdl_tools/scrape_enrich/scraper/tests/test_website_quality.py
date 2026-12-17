@@ -123,3 +123,20 @@ def test_fresh_check_reuses_recent_answers_and_saves_new_ones(tmp_path, monkeypa
     probed.clear()
     assert wq.fresh_alive_check(["recent.org", "stale.org"], uri) == {"recent.org": False, "stale.org": True}
     assert probed == []
+
+
+def test_evidence_uses_the_verdict_the_scrape_stored_when_there_is_one():
+    # A v2 entry (Firecrawl) carries its stored verdict; an in-house entry is classified here.
+    df = pd.DataFrame({
+        "id": ["v2", "inhouse"],
+        "Website": ["https://v2.org", "https://inhouse.org"],
+        "extracted_website_key": ["v2.org", "inhouse.org"],
+        "Website Summary": ["", ""],
+    })
+    real = "Real org text about climate work, long enough to clear the thin threshold. " * 5
+    scraped = {"v2.org": (real, 0, "parked"), "inhouse.org": (real, 0)}
+
+    evidence = wq.website_evidence(df, {}, scraped).set_index("id")
+
+    assert evidence.loc["v2", "text_quality"] == "parked"
+    assert evidence.loc["inhouse", "text_quality"] == "ok"

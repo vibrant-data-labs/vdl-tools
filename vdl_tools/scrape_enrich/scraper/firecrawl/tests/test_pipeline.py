@@ -180,6 +180,9 @@ def test_first_run_fetches_home_and_picks_and_writes_every_table(db):
         "last_attempt_result",
         "failure_reason",
     } <= set(frame.columns)
+    # Where the home page was served from, for the site-owner check (D18).
+    home_row = db.page(org.cleaned_home_key)
+    assert home_row.final_host and frame.loc[0, "final_host"] == home_row.final_host
 
 
 def test_combined_text_is_what_combine_org_gives_for_the_stored_rows(db):

@@ -69,7 +69,8 @@ credits come from ``client.stats``, never from a sum over rows.
 
 What comes back is ``scrape_websites_psql(return_combined_res=True)``'s frame:
 one row per org with ``home_url`` and ``combined_text``, null when the org
-has no summarizable text, plus the verdict and attempt columns.
+has no summarizable text, plus the verdict and attempt columns and ``final_host``,
+the host the home page was served from (null for an org never fetched).
 """
 
 from __future__ import annotations
@@ -934,7 +935,7 @@ async def scrape_websites_firecrawl_async(
     pandas.DataFrame or DryRunReport
         One row per org with ``home_url`` and ``combined_text`` (null when
         the org has no summarizable text) plus the verdict and attempt
-        columns; or, on a dry run, the report.
+        columns and ``final_host``; or, on a dry run, the report.
 
     Raises
     ------
@@ -1066,7 +1067,10 @@ async def scrape_websites_firecrawl_async(
             n_ids = _write_org_ids(session, org_ids, sites, clock())
             session.commit()
             logger.info("firecrawl: %s org ids linked to their sites", n_ids)
-        return pd.DataFrame([frame[o.key] for o in orgs])
+        # Where each home page ended up, for callers that ask who owns the site (D18).
+        return pd.DataFrame(
+            [{**frame[o.key], "final_host": sites[o.key][1] if o.key in sites else None} for o in orgs]
+        )
 
 
 async def _run(
@@ -1206,7 +1210,7 @@ def scrape_websites_firecrawl(urls: Iterable[str], **kwargs) -> pd.DataFrame | D
     pandas.DataFrame or DryRunReport
         One row per org with ``home_url`` and ``combined_text`` (null when
         the org has no summarizable text) plus the verdict and attempt
-        columns; or, on a dry run, the report.
+        columns and ``final_host``; or, on a dry run, the report.
 
     Raises
     ------
