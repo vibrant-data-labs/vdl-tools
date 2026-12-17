@@ -2,6 +2,16 @@ import os
 import numpy as np
 import pandas as pd
 
+# The Firecrawl modules open no sockets on import, so they can come before the timeout below.
+from vdl_tools.scrape_enrich.scraper.firecrawl.client import VENDOR_ERROR
+from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import org_ids_by_url
+from vdl_tools.scrape_enrich.scraper.firecrawl.pipeline import (
+    credits_used_since,
+    scrape_websites_firecrawl,
+    utcnow,
+)
+from vdl_tools.scrape_enrich.url_keys import website_domain
+
 import socket; socket.setdefaulttimeout(30)
 
 # from common: commonly used functions
@@ -62,8 +72,35 @@ def get_website_summaries(
     max_errors=1,
     max_scrape_websites_workers=MAX_SCRAPE_WEBSITES_WORKERS,
     site_owner_check=None,
+    firecrawl=None,
 ):
     """Scrape each org's website and summarize the text.
+
+    ``firecrawl``: ``None`` (the default) keeps the in-house scraper. To scrape through
+    Firecrawl into the v2 tables instead, pass a dict of ``scrape_websites_firecrawl``'s
+    arguments::
+
+        firecrawl={
+            "credit_ceiling": 5_000,                                  # required
+            "org_id_columns": {"crunchbase": "uuid", "ein": "EIN"},  # optional
+            "max_age_days": 180,                                      # optional
+        }
+
+    - ``credit_ceiling`` (required, > 0): the most Firecrawl credits this call may spend, the
+      source URLs and the LinkedIn fallback together. A site already in the v2 tables is
+      served from them for free, so the figure covers only what is due: get it from
+      ``scrape_websites_firecrawl(urls, dry_run=True)``, which costs nothing.
+    - ``org_id_columns`` (optional): id type (``"crunchbase"``, ``"ein"``, ``"nzi"``) -> the
+      column of ``df`` that holds it. Each site is linked to those ids in ``org_site_keys``
+      (D16), so it can be found by any of them. Without it, no ids are written.
+    - Any other ``scrape_websites_firecrawl`` argument is passed through, for example
+      ``max_age_days`` (re-fetch good text older than this; by default never),
+      ``retry_failed_after_days`` (default 90), ``max_per_subpath``, ``single_page_websites``.
+      ``max_errors`` defaults to this function's ``max_errors``. ``dry_run`` is refused here:
+      estimate with ``scrape_websites_firecrawl`` directly.
+
+    With ``firecrawl``, ``df`` also gets ``final_host``, the host each chosen website was served
+    from, and only text whose stored verdict is ``ok`` or ``thin`` is summarized.
 
     ``site_owner_check``: ``display_name.pick_names`` arguments: ``id_col``, ``name_col``,
     ``final_host_col`` (a column of ``df``) or ``domain_cache``, and optionally ``dba_col``. When given, each org gets a
@@ -71,10 +108,13 @@ def get_website_summaries(
     up on another domain (``final_host_col`` or ``domain_cache``) are asked who owns them; the
     rest are ``"own"``. Text from a site
     that belongs to an acquirer or is unrelated (``display_name.OFF_SITE_OWNERS``) is kept out
-    of the org's ``Website Summary`` (D18). Needs ``use_combined``.
+    of the org's ``Website Summary`` (D18). Needs ``use_combined``. With ``firecrawl``,
+    ``final_host_col`` defaults to the ``final_host`` the scrape recorded.
     """
     if site_owner_check and not use_combined:
         raise ValueError("site_owner_check reads the combined text; pass use_combined=True")
+    if site_owner_check and firecrawl is not None and not {"final_host_col", "domain_cache"} & set(site_owner_check):
+        site_owner_check = {**site_owner_check, "final_host_col": "final_host"}
     if site_owner_check and not {"final_host_col", "domain_cache"} & set(site_owner_check):
         # Without either, every website counts as the org's own and nobody is asked.
         raise ValueError("site_owner_check needs final_host_col or domain_cache to find redirects")
@@ -88,6 +128,7 @@ def get_website_summaries(
         return_combined_res=use_combined,
         max_workers=max_scrape_websites_workers,
         max_errors=max_errors,
+        firecrawl=firecrawl,
     )
 
     off_site_orgs = set()
@@ -202,13 +243,34 @@ def get_scraped_df(
     n_per_commit=N_PER_COMMIT,
     max_errors=1,
     subpage_type='about',
+    firecrawl=None,
 ):
+    """Scrape each org's website, falling back to LinkedIn's site; return ``(df_web, df)``.
 
+    ``df_web`` holds the scraped text of the sites that have some. ``df`` gets
+    ``canonical_website_column``: the source URL, or LinkedIn's site when the source is blank
+    or failed.
+
+    ``firecrawl`` (off by default) scrapes through ``scrape_websites_firecrawl`` into the v2
+    tables instead of the in-house scraper; ``get_website_summaries`` says what goes in it.
+    """
     if linkedin_url_column not in df.columns:
         df[linkedin_url_column] = None
 
     if canonical_website_column not in df.columns:
         df[canonical_website_column] = df[website_column_scrape]
+
+    if firecrawl is not None:
+        if not return_combined_res:
+            raise ValueError("firecrawl returns each org's combined text; pass return_combined_res=True")
+        return get_scraped_df_firecrawl(
+            df,
+            firecrawl,
+            website_column_scrape=website_column_scrape,
+            canonical_website_column=canonical_website_column,
+            linkedin_url_column=linkedin_url_column,
+            max_errors=max_errors,
+        )
 
     has_url_mask = df[website_column_scrape].notnull()
 
@@ -302,6 +364,145 @@ def get_scraped_df(
     return df_web_success, df
 
 
+# The columns of scrape_websites_firecrawl's frame that this module reads.
+FIRECRAWL_FRAME_COLUMNS = [
+    'home_url', 'combined_text', 'text_quality', 'num_errors', 'last_attempt_result',
+    'failure_reason', 'final_host',
+]
+
+
+def firecrawl_budget_left(firecrawl, since):
+    """``firecrawl`` with its ``credit_ceiling`` less what was spent since ``since``.
+
+    One ceiling for several scrapes: ``run_pipeline`` calls this before each. ``None`` and a dict
+    without a ceiling pass through (``get_scraped_df_firecrawl`` says what is missing). Raises
+    ``RuntimeError`` once the ceiling is spent: a rerun serves fetched sites from the tables.
+    """
+    if firecrawl is None or "credit_ceiling" not in firecrawl:
+        return firecrawl
+    left = firecrawl["credit_ceiling"] - credits_used_since(since)
+    if left <= 0:
+        raise RuntimeError(
+            f"Firecrawl credit ceiling of {firecrawl['credit_ceiling']} is used up; "
+            "raise it or rerun (fetched sites are served from the cache)"
+        )
+    return {**firecrawl, "credit_ceiling": left}
+
+
+def get_scraped_df_firecrawl(
+    df,
+    firecrawl,
+    website_column_scrape='Website_cb_cd',
+    canonical_website_column='Website',
+    linkedin_url_column='LinkedIn',
+    max_errors=1,
+):
+    """``get_scraped_df`` through Firecrawl (D12): scrape, then fall back to LinkedIn's site.
+
+    ``firecrawl``: ``credit_ceiling`` (required), ``org_id_columns`` and any other
+    ``scrape_websites_firecrawl`` argument; ``get_website_summaries`` describes each.
+
+    LinkedIn's site is tried for an org whose source URL is blank, or whose site Firecrawl
+    reached without getting usable text: dead, blocked, parked, garbled or empty. A
+    ``vendor_error`` is Firecrawl's failure, not the site's: the next run retries it, so it does
+    not send the org to Coresignal, a paid call. An org a credit stop cut off was never
+    attempted and is not sent either.
+
+    Returns
+    -------
+    tuple
+        ``df_web``: one row per site with text (``home_url``, ``combined_text``, the stored
+        verdict and attempt columns). ``df``: with ``canonical_website_column`` and
+        ``final_host``, the host its website was served from.
+    """
+    options = dict(firecrawl)
+    org_id_columns = options.pop("org_id_columns", None)
+    ceiling = options.pop("credit_ceiling", None)
+    if options.pop("dry_run", False):
+        raise ValueError("for an estimate, run scrape_websites_firecrawl(urls, dry_run=True)")
+    if not (ceiling and ceiling > 0):
+        raise ValueError("firecrawl needs a positive credit_ceiling; get one from a dry run")
+    options.setdefault("max_errors", max_errors)
+
+    def key(url):
+        return extract_website_name(url) if coerced_bool(url) else None
+
+    def scrape(url_column, mask, credit_ceiling):
+        rows = df[mask & df[url_column].map(coerced_bool)]
+        if rows.empty:  # scrape_websites_firecrawl([]) returns a frame with no columns
+            return pd.DataFrame(columns=FIRECRAWL_FRAME_COLUMNS)
+        return scrape_websites_firecrawl(
+            rows[url_column].tolist(),
+            credit_ceiling=credit_ceiling,
+            org_ids=org_ids_by_url(rows, url_column, org_id_columns) or None,
+            **options,
+        )
+
+    since = utcnow()
+    df_web = scrape(website_column_scrape, pd.Series(True, index=df.index), ceiling)
+    frames = [df_web]
+
+    attempted = df_web.get('last_attempt_result', pd.Series(None, index=df_web.index)).notna()
+    no_text = df_web['combined_text'].isna() & df_web['failure_reason'].ne(VENDOR_ERROR) & attempted
+    failed_keys = set(df_web.loc[no_text, 'home_url'].map(key))
+    has_url = df[website_column_scrape].map(coerced_bool)
+    fallback = df[linkedin_url_column].map(coerced_bool) & (
+        ~has_url | df[website_column_scrape].map(key).isin(failed_keys)
+    )
+    logger.info(
+        "Websites: %d with text; %d orgs go to LinkedIn for a website (%d with no source URL)",
+        int(df_web['combined_text'].notna().sum()), int(fallback.sum()), int((fallback & ~has_url).sum()),
+    )
+
+    if fallback.any():
+        with get_session(GLOBAL_CONFIG) as session:
+            df_linkedin = li.scrape_organizations_psql(
+                df.loc[fallback, linkedin_url_column].tolist(),
+                session=session,
+                api_key=GLOBAL_CONFIG['linkedin']['coresignal_api_key'],
+                max_errors=max_errors,
+            )
+        linkedin_website = {
+            extract_linkedin_id(x['original_id']): x['website']
+            for _, x in df_linkedin.iterrows()
+            if x['website']
+        }
+        # LinkedIn urls from the source and from Coresignal can differ by scheme or a trailing slash
+        linkedin_ids = df.loc[fallback, linkedin_url_column].map(extract_linkedin_id)
+        df.loc[fallback, canonical_website_column] = [
+            linkedin_website.get(linkedin_id, current)
+            for linkedin_id, current in zip(linkedin_ids, df.loc[fallback, canonical_website_column], strict=True)
+        ]
+        # Only sites this run has not tried. LinkedIn often lists the same dead site, and an org
+        # LinkedIn has no site for keeps its source URL: fetching those again would retry a
+        # failed site twice in one run.
+        def site(url):  # www.dead.org is the site dead.org failed on
+            return website_domain(url) or key(url)
+
+        tried = set(df_web['home_url'].map(site))
+        new_site = fallback & ~df[canonical_website_column].map(site).isin(tried)
+        logger.info("Websites: LinkedIn gave %d of %d orgs a site not tried this run", int(new_site.sum()), int(fallback.sum()))
+        if new_site.any():
+            left = ceiling - credits_used_since(since)
+            if left > 0:
+                frames.append(scrape(canonical_website_column, new_site, left))
+            else:
+                logger.warning("Websites: credit ceiling reached; LinkedIn's sites are not scraped this run")
+
+    final_host = {}
+    for frame in frames:
+        final_host.update(zip(frame['home_url'].map(key), frame['final_host'], strict=True))
+    # By the chosen website; an org whose Website arrived different from the scraped source
+    # falls back to the source's host.
+    df['final_host'] = df[canonical_website_column].map(key).map(final_host).fillna(
+        df[website_column_scrape].map(key).map(final_host)
+    )
+
+    df_web = pd.concat(frames, ignore_index=True)
+    df_web = df_web[df_web['combined_text'].notna()].drop_duplicates('home_url')
+    return df_web, df
+
+
 def _missing_description_mask(df, min_description_length=MIN_DESCRIPTION_LENGTH, description_col='Description'):
     """returns a filtering mask when the description is missing or too short"""
     return (
@@ -314,7 +515,8 @@ def prepare_for_relevance_model(
     df,
     max_workers=MAX_WORKERS,
     n_per_commit=N_PER_COMMIT,
-    description_col='Description'
+    description_col='Description',
+    firecrawl=None,
 ):
     """The relevance models require descriptive text.
     CB and Candid descriptions have shown to be enough text for the models to work.
@@ -344,6 +546,7 @@ def prepare_for_relevance_model(
             skip_existing=True,
             max_workers=max_workers,
             n_per_commit=n_per_commit,
+            firecrawl=firecrawl,
         )
     else:
         summaries_for_missing_desc = {}
@@ -553,6 +756,7 @@ def run_pipeline(
     website_quality_decisions_path=None,
     website_quality_review_path=None,
     site_owner_check=None,
+    firecrawl=None,
 ):
     """Pure enrichment: scrape, summarize, classify, geocode, and write the meta artifact.
 
@@ -574,7 +778,18 @@ def run_pipeline(
     ``site_owner_check``'s ``final_host_col`` or ``domain_cache``. CFT turns it on in Phase 6 of
     docs/FIRECRAWL_ADAPTER_PLAN.md, with ``final_host`` from the new scrape tables, not the S3
     domain cache, whose redirect half D15 retires.
+
+    ``firecrawl`` (off by default): scrape websites through Firecrawl into the v2 tables;
+    ``get_website_summaries`` says what goes in it. Its ``credit_ceiling`` covers the whole run: the scrape for
+    orgs missing a description and the scrape of the relevant orgs. With ``site_owner_check``,
+    the check reads ``final_host`` from that scrape unless told otherwise. The website quality
+    gate then reads the same v2 text the summarizer read.
     """
+    run_started = utcnow()
+
+    def firecrawl_left():
+        return firecrawl_budget_left(firecrawl, run_started)
+
     log_major_step("loading pre-processed combined crunchbase + candid data")
     if enrich_input_uri:
         df_cb_cd_full = read_dataframe(enrich_input_uri)
@@ -594,7 +809,7 @@ def run_pipeline(
         df_cb_cd = df_cb_cd_full
 
     log_major_step("Preparing DF for relevance model")
-    df_cb_cd = prepare_for_relevance_model(df_cb_cd, max_workers=max_workers)
+    df_cb_cd = prepare_for_relevance_model(df_cb_cd, max_workers=max_workers, firecrawl=firecrawl_left())
     # Run Model for CB
     log_major_step("Running relevance model")
     df_cb_cd, df_cb_cd_errors = run_relevance_model(
@@ -638,6 +853,7 @@ def run_pipeline(
         n_per_commit=n_per_commit,
         max_errors=website_max_errors,
         site_owner_check=site_owner_check,
+        firecrawl=firecrawl_left(),
     )
 
     df_relevant['extracted_website_key'] = df_relevant['Website'].apply(
@@ -688,6 +904,7 @@ def run_pipeline(
             decisions_path=website_quality_decisions_path,
             review_path=website_quality_review_path,
             id_col=id_col,
+            scrape_backend="firecrawl" if firecrawl is not None else "inhouse",
         )
         blanked_websites = set(
             website_decisions.loc[website_decisions['action'] == 'remove_website', id_col]

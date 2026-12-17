@@ -69,7 +69,8 @@ credits come from ``client.stats``, never from a sum over rows.
 
 What comes back is ``scrape_websites_psql(return_combined_res=True)``'s frame:
 one row per org with ``home_url`` and ``combined_text``, null when the org
-has no summarizable text, plus the verdict and attempt columns.
+has no summarizable text, plus the verdict and attempt columns and ``final_host``,
+the host the home page was served from (null for an org never fetched).
 """
 
 from __future__ import annotations
@@ -132,7 +133,7 @@ GONE_STATUSES = (404, 410)
 HOME_GONE = "home_gone"
 
 
-def _utcnow() -> dt.datetime:
+def utcnow() -> dt.datetime:
     """Return the current time as naive UTC, like every timestamp in the cache tables.
 
     Returns
@@ -141,6 +142,20 @@ def _utcnow() -> dt.datetime:
         The current UTC time with no ``tzinfo``.
     """
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
+def credits_used_since(since: dt.datetime, session=None) -> float:
+    """Firecrawl credits spent by every scrape run started at or after ``since`` (naive UTC).
+
+    Read from ``scrape_runs``, which each run writes when it ends, so a caller that runs
+    several scrapes can hold them all to one budget. A run started by someone else in the same
+    window is counted too, so a budget built on this errs towards spending less.
+    """
+    if session is None:
+        with get_session() as session:
+            return credits_used_since(since, session)
+    rows = session.query(ScrapeRun.credits_used).filter(ScrapeRun.started_at >= since).all()
+    return float(sum(used or 0 for (used,) in rows))
 
 
 def _git_sha() -> str | None:
@@ -887,7 +902,7 @@ async def scrape_websites_firecrawl_async(
     org_ids: Mapping[str, Iterable[tuple[str, str]]] | None = None,
     dry_run: bool = False,
     credits_per_org: float = CREDITS_PER_ORG,
-    clock: Callable[[], dt.datetime] = _utcnow,
+    clock: Callable[[], dt.datetime] = utcnow,
 ) -> pd.DataFrame | DryRunReport:
     """Scrape each org's website through Firecrawl into the v2 tables.
 
@@ -926,7 +941,7 @@ async def scrape_websites_firecrawl_async(
         Report what is due and what it would cost; fetch and write nothing.
     credits_per_org : float, default CREDITS_PER_ORG
         The estimate a dry run multiplies the due orgs by.
-    clock : callable, default _utcnow
+    clock : callable, default utcnow
         Returns the current naive UTC time; for the tests.
 
     Returns
@@ -934,7 +949,7 @@ async def scrape_websites_firecrawl_async(
     pandas.DataFrame or DryRunReport
         One row per org with ``home_url`` and ``combined_text`` (null when
         the org has no summarizable text) plus the verdict and attempt
-        columns; or, on a dry run, the report.
+        columns and ``final_host``; or, on a dry run, the report.
 
     Raises
     ------
@@ -1066,7 +1081,10 @@ async def scrape_websites_firecrawl_async(
             n_ids = _write_org_ids(session, org_ids, sites, clock())
             session.commit()
             logger.info("firecrawl: %s org ids linked to their sites", n_ids)
-        return pd.DataFrame([frame[o.key] for o in orgs])
+        # Where each home page ended up, for callers that ask who owns the site (D18).
+        return pd.DataFrame(
+            [{**frame[o.key], "final_host": sites[o.key][1] if o.key in sites else None} for o in orgs]
+        )
 
 
 async def _run(
@@ -1198,7 +1216,7 @@ def scrape_websites_firecrawl(urls: Iterable[str], **kwargs) -> pd.DataFrame | D
             Report what is due and what it would cost; fetch and write nothing.
         credits_per_org : float, default CREDITS_PER_ORG
             The estimate a dry run multiplies the due orgs by.
-        clock : callable, default _utcnow
+        clock : callable, default utcnow
             Returns the current naive UTC time; for the tests.
 
     Returns
@@ -1206,7 +1224,7 @@ def scrape_websites_firecrawl(urls: Iterable[str], **kwargs) -> pd.DataFrame | D
     pandas.DataFrame or DryRunReport
         One row per org with ``home_url`` and ``combined_text`` (null when
         the org has no summarizable text) plus the verdict and attempt
-        columns; or, on a dry run, the report.
+        columns and ``final_host``; or, on a dry run, the report.
 
     Raises
     ------

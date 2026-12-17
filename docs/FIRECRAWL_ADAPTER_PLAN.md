@@ -672,6 +672,15 @@ After every project has run once on the new pipeline:
   of `final_host` and `failure_reason` (#227 follow-up), and feed the attempt columns into
   `fresh_alive_check` so the probe runs only for domains without a recent attempt. The S3
   domain cache shrinks to what the probe still needs.
+- Move the website stage out of `climate_landscape/enrichment_pipeline.py` into its own
+  shared module (for example `scrape_enrich/org_websites.py`): `get_website_summaries`,
+  `get_scraped_df` (by then only the Firecrawl branch, `get_scraped_df_firecrawl` today) and
+  the LinkedIn fallback. Seven projects import it from the CFT module (civic-future-atlas,
+  oceans, oceans-taxonomy, affordable-housing, ed_tracker, hopper-dean-foundation,
+  elemental-catalytic-capital); keep re-exports in `enrichment_pipeline` so they do not break.
+  It stays out of `scraper/firecrawl/`: it picks each org's site through LinkedIn and
+  Coresignal and knows the projects' column names, which the vendor adapter should not. Done
+  after the in-house branch is deleted, so only one branch moves (D12 review, PR #269).
 - Close #175 and #229 as superseded; close #139 with the new `same_site_paths`. The
   characterization tests #139 refers to are on an unmerged remote branch, not main.
 - Snapshot the old `web_pages_scraped` and `web_pages_parsed` to S3, then drop them.

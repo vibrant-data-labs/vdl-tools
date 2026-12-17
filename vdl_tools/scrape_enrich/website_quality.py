@@ -24,7 +24,10 @@ from vdl_tools.scrape_enrich.scraper.async_scraper import BROWSER_HEADERS
 from vdl_tools.scrape_enrich.scraper.text_quality import classify_text_quality
 from vdl_tools.scrape_enrich.url_keys import FREE_MAIL, website_domain
 from vdl_tools.scrape_enrich.website_junk_rules import is_gambling, is_parked_summary
-from vdl_tools.shared_tools.database_cache.database_models.web_scraping import WebPagesParsed
+from vdl_tools.shared_tools.database_cache.database_models.web_scraping import (
+    WebPagesParsed,
+    WebPagesParsedV2,
+)
 from vdl_tools.shared_tools.database_cache.database_utils import get_session
 from vdl_tools.shared_tools.parquet_cache import read_dataframe, write_dataframe
 from vdl_tools.shared_tools.tools.logger import logger
@@ -279,6 +282,40 @@ def combined_texts(keys, session):
     return out
 
 
+def combined_texts_v2(keys, session):
+    """``extracted_website_key -> (combined_text, num_errors, text_quality, last_attempt_at)``
+    from the v2 tables.
+
+    What the summarizer read when the pipeline scraped through Firecrawl, with the verdict the
+    scrape stored, so the gate judges the same text by the same verdict instead of reclassifying.
+    ``last_attempt_at`` is when Firecrawl last fetched the site: serving it from the tables
+    does not move it, so it says how fresh the scrape's "the site is up" is.
+    """
+    keys = sorted({k for k in keys if k})
+    out = {}
+    for i in range(0, len(keys), SCRAPE_KEY_CHUNK):
+        chunk = keys[i:i + SCRAPE_KEY_CHUNK]
+        for row in session.query(
+            WebPagesParsedV2.cleaned_home_key,
+            WebPagesParsedV2.combined_text,
+            WebPagesParsedV2.num_errors,
+            WebPagesParsedV2.text_quality,
+            WebPagesParsedV2.last_attempt_at,
+        ).filter(WebPagesParsedV2.cleaned_home_key.in_(chunk)):
+            out[row.cleaned_home_key] = (
+                row.combined_text or "", row.num_errors or 0, row.text_quality or "", row.last_attempt_at,
+            )
+    return out
+
+
+def _fetched_ok_since(entry, cutoff):
+    """Whether a ``combined_texts_v2`` entry shows Firecrawl read the site at or after ``cutoff``."""
+    if not entry:
+        return False
+    text, num_errors, _verdict, last_attempt_at = entry
+    return bool(text) and not num_errors and last_attempt_at is not None and last_attempt_at >= cutoff
+
+
 def website_evidence(df, domain_cache, scraped=None, id_col="id"):
     """One row per org: everything known about its website, before any decision."""
     scraped = scraped or {}
@@ -302,7 +339,8 @@ def website_evidence(df, domain_cache, scraped=None, id_col="id"):
             lambda m: "" if not m else "free_mail" if m in FREE_MAIL else "own_domain"
         ),
         "scraped_chars": text.map(lambda t: len(t[0]) if t else None),
-        "text_quality": text.map(lambda t: classify_text_quality(*t) if t else ""),
+        # A v2 entry carries the verdict the scrape stored; an in-house one, or a v2 one without, is classified here.
+        "text_quality": text.map(lambda t: ((t[2] if len(t) > 2 else "") or classify_text_quality(t[0], t[1])) if t else ""),
         "has_summary": summary.str.strip().ne(""),
         "parked_summary": summary.map(is_parked_summary),
         "gambling": [
@@ -498,31 +536,47 @@ def gate_websites(
     resolve=True,
     dry_run=False,
     fresh_check=True,
+    scrape_backend="inhouse",
 ):
     """Find junk websites by rule and act on them. Returns ``(df, decisions)``.
+
+    ``scrape_backend``: where the summarizer's text came from, ``"inhouse"`` (the
+    ``web_pages_parsed`` table) or ``"firecrawl"`` (``web_pages_parsed_v2``, with its stored
+    verdict). The gate must judge the text the summarizer read.
 
     ``domain_cache_uri``: the shared domain cache (local or ``s3://``).
     ``decisions_path``: the curated decisions CSV; ``review_path``: the review
     xlsx to write. Both optional. Look all three up in the project's paths config.
     ``fresh_check`` re-probes domains with scraped text whose liveness answer
-    is older than ``FRESH_VALID_DAYS`` days.
+    is older than ``FRESH_VALID_DAYS`` days. With ``scrape_backend="firecrawl"``, a Firecrawl
+    fetch within those days that stored text is that check; older ones are probed as before.
     """
     cache = (
         resolve_for_frame(df, domain_cache_uri) if resolve
         else load_domain_cache(domain_cache_uri)
     )
     with get_session() as session:
-        scraped = combined_texts(df.get("extracted_website_key", pd.Series(dtype=str)), session)
+        read = {"inhouse": combined_texts, "firecrawl": combined_texts_v2}[scrape_backend]
+        scraped = read(df.get("extracted_website_key", pd.Series(dtype=str)), session)
 
     evidence = website_evidence(df, cache, scraped, id_col=id_col)
     if fresh_check:
-        live_domains = evidence.loc[evidence["scraped_chars"].fillna(0) > 0, "domain"]
-        fresh = fresh_alive_check(live_domains, domain_cache_uri, cache=cache)
+        has_text = evidence["scraped_chars"].fillna(0) > 0
+        recent = pd.Series(False, index=evidence.index)
+        if scrape_backend == "firecrawl":
+            # A Firecrawl fetch in the last FRESH_VALID_DAYS that stored text, with no error since,
+            # is the fresh check: the in-house probe is refused by sites a browser reads (D12: it
+            # called 2 of 88 sites down that Firecrawl had just read). Good text is not re-fetched
+            # unless max_age_days says so, so an older fetch proves nothing and is probed as before.
+            cutoff = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(days=FRESH_VALID_DAYS)
+            keys = df.get("extracted_website_key", pd.Series("", index=df.index)).fillna("")
+            recent = keys.map(lambda k: _fetched_ok_since(scraped.get(k), cutoff)).astype(bool)
+        fresh = fresh_alive_check(evidence.loc[has_text & ~recent, "domain"], domain_cache_uri, cache=cache)
         logger.info(
-            "Website quality: fresh-checked %d domain(s) with scraped text, %d alive",
-            len(fresh), sum(fresh.values()),
+            "Website quality: %d domain(s) up by a recent scrape; probed %d with scraped text, %d alive",
+            int(recent.sum()), len(fresh), sum(fresh.values()),
         )
-        evidence["fresh_alive"] = evidence["domain"].map(fresh)
+        evidence["fresh_alive"] = evidence["domain"].map(fresh).where(~recent, True)
     manual = load_website_decisions(decisions_path, set(df[id_col].astype(str)))
     decisions = decide_actions(evidence, manual, id_col=id_col)
 

@@ -6,11 +6,13 @@ v2 tables; sites are put there by a real pipeline run against the fake vendor.
 
 import datetime as dt
 
+import pandas as pd
 import pytest
 
 from vdl_tools.scrape_enrich.scraper.firecrawl import pipeline as pl
 from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import (
     normalize_org_id,
+    org_ids_by_url,
     site_for_org,
 )
 from vdl_tools.scrape_enrich.scraper.firecrawl.tests.test_client import FakeFirecrawl, page
@@ -164,3 +166,17 @@ def test_an_unknown_or_blank_id_returns_an_empty_frame(db):
     assert site_for_org("ein", "111111111", session=db.Session()).empty
     assert site_for_org("ein", "", session=db.Session()).empty
     assert site_for_org("crunchbase", "941234567", session=db.Session()).empty
+
+
+def test_org_ids_by_url_spells_each_id_once_and_skips_blanks():
+    df = pd.DataFrame({
+        "url": ["https://a.org", "https://a.org", None, "https://b.org"],
+        "uuid": ["AAA", "AAA", "ccc", None],
+        "EIN": ["01-0114035", "010114035", "02-0000000", "na"],
+    })
+
+    ids = org_ids_by_url(df, "url", {"crunchbase": "uuid", "ein": "EIN"})
+
+    assert ids == {"https://a.org": [("crunchbase", "aaa"), ("ein", "010114035")]}
+    with pytest.raises(KeyError, match="nzi"):
+        org_ids_by_url(df, "url", {"nzi": "NZI id"})

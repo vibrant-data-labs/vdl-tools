@@ -180,6 +180,9 @@ def test_first_run_fetches_home_and_picks_and_writes_every_table(db):
         "last_attempt_result",
         "failure_reason",
     } <= set(frame.columns)
+    # Where the home page was served from, for the site-owner check (D18).
+    home_row = db.page(org.cleaned_home_key)
+    assert home_row.final_host and frame.loc[0, "final_host"] == home_row.final_host
 
 
 def test_combined_text_is_what_combine_org_gives_for_the_stored_rows(db):
@@ -1061,3 +1064,10 @@ def test_read_all_pages_includes_pages_outside_the_combined_text_and_no_lookalik
         ["https://www_example.org"], session=db.Session(), only_combined=False
     )
     assert list(lookalike["cleaned_key"]) == ["www_example.org"]
+
+
+def test_credits_used_since_sums_the_runs_started_in_the_window(db):
+    scrape(db, standard_site(FakeFirecrawl()))  # starts at T0, uses 4 credits
+
+    assert pl.credits_used_since(T0, db.Session()) == 4
+    assert pl.credits_used_since(T0 + dt.timedelta(seconds=1), db.Session()) == 0
