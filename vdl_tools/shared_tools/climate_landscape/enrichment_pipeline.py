@@ -1,14 +1,16 @@
-import datetime as dt
 import os
 import numpy as np
 import pandas as pd
 
 # The Firecrawl modules open no sockets on import, so they can come before the timeout below.
 from vdl_tools.scrape_enrich.scraper.firecrawl.client import VENDOR_ERROR
-from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import normalize_org_id
-from vdl_tools.scrape_enrich.scraper.firecrawl.pipeline import scrape_websites_firecrawl
+from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import org_ids_by_url
+from vdl_tools.scrape_enrich.scraper.firecrawl.pipeline import (
+    credits_used_since,
+    scrape_websites_firecrawl,
+    utcnow,
+)
 from vdl_tools.scrape_enrich.url_keys import website_domain
-from vdl_tools.shared_tools.database_cache.database_models.web_scraping import ScrapeRun
 
 import socket; socket.setdefaulttimeout(30)
 
@@ -369,45 +371,6 @@ FIRECRAWL_FRAME_COLUMNS = [
 ]
 
 
-def _utcnow():
-    """Naive UTC now, the clock ``scrape_runs.started_at`` is written in."""
-    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-
-
-def credits_used_since(since):
-    """Firecrawl credits spent by every scrape run started at or after ``since`` (naive UTC).
-
-    Read from ``scrape_runs``, which each run writes when it ends. A run started by someone else
-    in the same window is counted too, so a budget built on this errs towards spending less.
-    """
-    with get_session() as session:
-        rows = session.query(ScrapeRun.credits_used).filter(ScrapeRun.started_at >= since).all()
-    return float(sum(used or 0 for (used,) in rows))
-
-
-def firecrawl_org_ids(df, url_column, org_id_columns):
-    """Each URL in ``url_column`` -> its orgs' ``(id_type, id_value)`` pairs, for ``org_site_keys``.
-
-    ``org_id_columns`` maps an id type (``crunchbase``, ``ein``, ``nzi``, ...) to the column of
-    ``df`` that holds it. Ids are spelled by ``normalize_org_id``; blanks and placeholders are
-    dropped. Several orgs on one URL each add their ids.
-    """
-    out = {}
-    urls = df[url_column]
-    for id_type, column in (org_id_columns or {}).items():
-        if column not in df.columns:
-            raise KeyError(f"org_id_columns names {column!r} for {id_type}, which is not a column")
-        for url, value in zip(urls, df[column], strict=True):
-            if not coerced_bool(url):
-                continue
-            pair = normalize_org_id(id_type, value)
-            if pair is not None:
-                pairs = out.setdefault(url, [])
-                if pair not in pairs:
-                    pairs.append(pair)
-    return out
-
-
 def get_scraped_df_firecrawl(
     df,
     firecrawl,
@@ -453,11 +416,11 @@ def get_scraped_df_firecrawl(
         return scrape_websites_firecrawl(
             rows[url_column].tolist(),
             credit_ceiling=credit_ceiling,
-            org_ids=firecrawl_org_ids(rows, url_column, org_id_columns) or None,
+            org_ids=org_ids_by_url(rows, url_column, org_id_columns) or None,
             **options,
         )
 
-    since = _utcnow()
+    since = utcnow()
     df_web = scrape(website_column_scrape, pd.Series(True, index=df.index), ceiling)
     frames = [df_web]
 
@@ -804,7 +767,7 @@ def run_pipeline(
     the check reads ``final_host`` from that scrape unless told otherwise. The website quality
     gate then reads the same v2 text the summarizer read.
     """
-    run_started = _utcnow()
+    run_started = utcnow()
 
     def firecrawl_left():
         """``firecrawl`` with what is left of its credit ceiling, or None."""

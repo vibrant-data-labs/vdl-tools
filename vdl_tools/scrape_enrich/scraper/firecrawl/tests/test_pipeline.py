@@ -1064,3 +1064,10 @@ def test_read_all_pages_includes_pages_outside_the_combined_text_and_no_lookalik
         ["https://www_example.org"], session=db.Session(), only_combined=False
     )
     assert list(lookalike["cleaned_key"]) == ["www_example.org"]
+
+
+def test_credits_used_since_sums_the_runs_started_in_the_window(db):
+    scrape(db, standard_site(FakeFirecrawl()))  # starts at T0, uses 4 credits
+
+    assert pl.credits_used_since(T0, db.Session()) == 4
+    assert pl.credits_used_since(T0 + dt.timedelta(seconds=1), db.Session()) == 0

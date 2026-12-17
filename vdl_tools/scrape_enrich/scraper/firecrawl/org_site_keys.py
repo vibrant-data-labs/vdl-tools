@@ -9,6 +9,7 @@ is one id.
 Main functions
 --------------
 normalize_org_id  the one spelling of an id: EIN digits, uuid lowercase
+org_ids_by_url    a frame's id columns as ``scrape_websites_firecrawl``'s ``org_ids``
 site_for_org      the sites one id was linked to, newest ``last_seen`` first
 """
 
@@ -89,6 +90,30 @@ def normalize_org_id(id_type, id_value) -> tuple[str, str] | None:
     if not value or value.lower() in ("nan", "none", "<na>"):
         return None
     return id_type, value
+
+
+def org_ids_by_url(df, url_column, org_id_columns) -> dict[str, list[tuple[str, str]]]:
+    """Each URL in ``url_column`` -> its orgs' ``(id_type, id_value)`` pairs: the ``org_ids``
+    that ``scrape_websites_firecrawl`` writes to ``org_site_keys``.
+
+    ``org_id_columns`` maps an id type (``crunchbase``, ``ein``, ``nzi``, ...) to the column of
+    ``df`` that holds it. Ids are spelled by ``normalize_org_id``; blanks and placeholders are
+    dropped. Several orgs on one URL each add their ids.
+    """
+    out = {}
+    urls = df[url_column]
+    for id_type, column in (org_id_columns or {}).items():
+        if column not in df.columns:
+            raise KeyError(f"org_id_columns names {column!r} for {id_type}, which is not a column")
+        for url, value in zip(urls, df[column], strict=True):
+            if not (isinstance(url, str) and url.strip()):
+                continue
+            pair = normalize_org_id(id_type, value)
+            if pair is not None:
+                pairs = out.setdefault(url, [])
+                if pair not in pairs:
+                    pairs.append(pair)
+    return out
 
 
 def site_for_org(

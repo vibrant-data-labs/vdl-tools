@@ -133,7 +133,7 @@ GONE_STATUSES = (404, 410)
 HOME_GONE = "home_gone"
 
 
-def _utcnow() -> dt.datetime:
+def utcnow() -> dt.datetime:
     """Return the current time as naive UTC, like every timestamp in the cache tables.
 
     Returns
@@ -142,6 +142,20 @@ def _utcnow() -> dt.datetime:
         The current UTC time with no ``tzinfo``.
     """
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
+def credits_used_since(since: dt.datetime, session=None) -> float:
+    """Firecrawl credits spent by every scrape run started at or after ``since`` (naive UTC).
+
+    Read from ``scrape_runs``, which each run writes when it ends, so a caller that runs
+    several scrapes can hold them all to one budget. A run started by someone else in the same
+    window is counted too, so a budget built on this errs towards spending less.
+    """
+    if session is None:
+        with get_session() as session:
+            return credits_used_since(since, session)
+    rows = session.query(ScrapeRun.credits_used).filter(ScrapeRun.started_at >= since).all()
+    return float(sum(used or 0 for (used,) in rows))
 
 
 def _git_sha() -> str | None:
@@ -888,7 +902,7 @@ async def scrape_websites_firecrawl_async(
     org_ids: Mapping[str, Iterable[tuple[str, str]]] | None = None,
     dry_run: bool = False,
     credits_per_org: float = CREDITS_PER_ORG,
-    clock: Callable[[], dt.datetime] = _utcnow,
+    clock: Callable[[], dt.datetime] = utcnow,
 ) -> pd.DataFrame | DryRunReport:
     """Scrape each org's website through Firecrawl into the v2 tables.
 
@@ -927,7 +941,7 @@ async def scrape_websites_firecrawl_async(
         Report what is due and what it would cost; fetch and write nothing.
     credits_per_org : float, default CREDITS_PER_ORG
         The estimate a dry run multiplies the due orgs by.
-    clock : callable, default _utcnow
+    clock : callable, default utcnow
         Returns the current naive UTC time; for the tests.
 
     Returns
@@ -1202,7 +1216,7 @@ def scrape_websites_firecrawl(urls: Iterable[str], **kwargs) -> pd.DataFrame | D
             Report what is due and what it would cost; fetch and write nothing.
         credits_per_org : float, default CREDITS_PER_ORG
             The estimate a dry run multiplies the due orgs by.
-        clock : callable, default _utcnow
+        clock : callable, default utcnow
             Returns the current naive UTC time; for the tests.
 
     Returns
