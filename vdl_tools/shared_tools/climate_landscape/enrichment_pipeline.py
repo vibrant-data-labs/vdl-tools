@@ -171,6 +171,19 @@ def check_site_owners(df_web, df, website_column, id_col, name_col, session=None
     return df_web, df, off_ids
 
 
+def with_domain_cache(site_owner_check, df, domain_cache_uri):
+    """``site_owner_check`` with a ``domain_cache`` that knows where ``df``'s websites end up.
+
+    Resolves the domains the shared cache lacks or holds past ``CACHE_VALID_DAYS`` first
+    (free HTTP checks, saved to the cache the website quality gate reads later), so an org
+    new since the last run is not taken for its website's owner unasked. A ``domain_cache``
+    already in ``site_owner_check`` wins. Unchanged when the check is off or there is no cache.
+    """
+    if not site_owner_check or not domain_cache_uri:
+        return site_owner_check
+    return {"domain_cache": website_quality.resolve_for_frame(df, domain_cache_uri), **site_owner_check}
+
+
 def choose_longer_text(
     row,
     summary_column='Summary',
@@ -568,7 +581,8 @@ def run_pipeline(
     ``{"id_col": "id", "name_col": "Organization"}``. It costs one cached model call per
     org with website text: the cheap name model for most, and ``display_name.SITE_OWNER_REQUEST``
     for websites that end up on another domain. Redirects come from the domain cache at
-    ``website_domain_cache_uri`` unless ``site_owner_check`` brings its own ``domain_cache``.
+    ``website_domain_cache_uri``, resolved for this run's websites first (``with_domain_cache``),
+    unless ``site_owner_check`` brings its own ``domain_cache``.
     """
     log_major_step("loading pre-processed combined crunchbase + candid data")
     if enrich_input_uri:
@@ -632,10 +646,7 @@ def run_pipeline(
         max_workers=max_workers,
         n_per_commit=n_per_commit,
         max_errors=website_max_errors,
-        site_owner_check=(
-            {"domain_cache": website_quality.load_domain_cache(website_domain_cache_uri), **site_owner_check}
-            if site_owner_check and website_domain_cache_uri else site_owner_check
-        ),
+        site_owner_check=with_domain_cache(site_owner_check, df_relevant, website_domain_cache_uri),
     )
 
     df_relevant['extracted_website_key'] = df_relevant['Website'].apply(

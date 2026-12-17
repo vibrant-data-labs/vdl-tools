@@ -80,3 +80,24 @@ def test_without_the_check_nothing_changes(stubs):
 def test_the_check_needs_combined_text(stubs):
     with pytest.raises(ValueError):
         ep.get_website_summaries(_orgs(), use_combined=False, site_owner_check={"id_col": "id", "name_col": "Organization"})
+
+
+def test_run_pipeline_resolves_this_runs_redirects_before_the_check(monkeypatch):
+    seen = {}
+
+    def resolve_for_frame(df, uri):
+        seen["resolved"] = (sorted(df["id"]), uri)
+        return {"keystonetowersystems.com": {"final_domain": "acquirer.com"}}
+
+    monkeypatch.setattr(ep.website_quality, "resolve_for_frame", resolve_for_frame)
+    check = ep.with_domain_cache({"id_col": "id", "name_col": "Organization"}, _orgs(), "s3://bucket/cache.parquet")
+    assert seen["resolved"] == (sorted(_orgs()["id"]), "s3://bucket/cache.parquet")
+    assert check["domain_cache"]["keystonetowersystems.com"]["final_domain"] == "acquirer.com"
+    assert check["id_col"] == "id"
+
+
+def test_a_domain_cache_in_the_check_wins_and_no_cache_or_check_changes_nothing(monkeypatch):
+    monkeypatch.setattr(ep.website_quality, "resolve_for_frame", lambda df, uri: {"from": "run"})
+    assert ep.with_domain_cache({"id_col": "id", "domain_cache": {"mine": {}}}, _orgs(), "uri")["domain_cache"] == {"mine": {}}
+    assert ep.with_domain_cache({"id_col": "id"}, _orgs(), None) == {"id_col": "id"}
+    assert ep.with_domain_cache(None, _orgs(), "uri") is None

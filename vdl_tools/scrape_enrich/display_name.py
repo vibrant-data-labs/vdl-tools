@@ -36,10 +36,11 @@ all capitals, already mixed case). On the 90 where the three disagreed, judged b
 hand, it was wrong least often and broke the fewest rules. Other sources have not
 been measured.
 
-With ``site_owner=True``, ``pick_names`` also asks who the website belongs to
-(``SITE_OWNER_RULE``): the organization itself, the organization under a new
-name, a company that acquired it, or someone unrelated (another business, a
-domain for sale, a hijack). Rule 3 already makes the model judge this to choose
+With ``site_owner=True``, ``pick_names`` also says who the website belongs to:
+the organization itself, the organization under a new name, a company that
+acquired it, or someone unrelated (another business, a domain for sale, a
+hijack). Only websites that end up on another domain are asked
+(``SITE_OWNER_RULE``, with ``SITE_OWNER_REQUEST``); the rest are its own. Rule 3 already makes the model judge this to choose
 the name; the answer is kept so ``enrichment_pipeline`` can keep an acquirer's or
 a stranger's text out of the website summaries (D18, VIB-236). The plain prompts
 are unchanged, so their cached answers stay valid.
