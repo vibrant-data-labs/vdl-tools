@@ -74,8 +74,31 @@ def get_website_summaries(
 ):
     """Scrape each org's website and summarize the text.
 
-    ``firecrawl`` (off by default): scrape through Firecrawl into the v2 tables instead of the
-    in-house scraper; see ``get_scraped_df``. ``df`` then gets a ``final_host`` column.
+    ``firecrawl``: ``None`` (the default) keeps the in-house scraper. To scrape through
+    Firecrawl into the v2 tables instead, pass a dict of ``scrape_websites_firecrawl``'s
+    arguments::
+
+        firecrawl={
+            "credit_ceiling": 5_000,                                  # required
+            "org_id_columns": {"crunchbase": "uuid", "ein": "EIN"},  # optional
+            "max_age_days": 180,                                      # optional
+        }
+
+    - ``credit_ceiling`` (required, > 0): the most Firecrawl credits this call may spend, the
+      source URLs and the LinkedIn fallback together. A site already in the v2 tables is
+      served from them for free, so the figure covers only what is due: get it from
+      ``scrape_websites_firecrawl(urls, dry_run=True)``, which costs nothing.
+    - ``org_id_columns`` (optional): id type (``"crunchbase"``, ``"ein"``, ``"nzi"``) -> the
+      column of ``df`` that holds it. Each site is linked to those ids in ``org_site_keys``
+      (D16), so it can be found by any of them. Without it, no ids are written.
+    - Any other ``scrape_websites_firecrawl`` argument is passed through, for example
+      ``max_age_days`` (re-fetch good text older than this; by default never),
+      ``retry_failed_after_days`` (default 90), ``max_per_subpath``, ``single_page_websites``.
+      ``max_errors`` defaults to this function's ``max_errors``. ``dry_run`` is refused here:
+      estimate with ``scrape_websites_firecrawl`` directly.
+
+    With ``firecrawl``, ``df`` also gets ``final_host``, the host each chosen website was served
+    from, and only text whose stored verdict is ``ok`` or ``thin`` is summarized.
 
     ``site_owner_check``: ``display_name.pick_names`` arguments: ``id_col``, ``name_col``,
     ``final_host_col`` (a column of ``df``) or ``domain_cache``, and optionally ``dba_col``. When given, each org gets a
@@ -227,8 +250,7 @@ def get_scraped_df(
     or failed.
 
     ``firecrawl`` (off by default) scrapes through ``scrape_websites_firecrawl`` into the v2
-    tables instead of the in-house scraper. A dict of its arguments, with ``credit_ceiling``
-    required; see ``get_scraped_df_firecrawl``.
+    tables instead of the in-house scraper; ``get_website_summaries`` says what goes in it.
     """
     if linkedin_url_column not in df.columns:
         df[linkedin_url_column] = None
@@ -396,14 +418,8 @@ def get_scraped_df_firecrawl(
 ):
     """``get_scraped_df`` through Firecrawl (D12): scrape, then fall back to LinkedIn's site.
 
-    ``firecrawl`` holds ``scrape_websites_firecrawl``'s arguments:
-
-    - ``credit_ceiling`` (required): the most this call spends, across the source URLs and the
-      LinkedIn fallback. Get the figure from ``scrape_websites_firecrawl(urls, dry_run=True)``.
-    - ``org_id_columns`` (optional): id type -> column of ``df``, written to ``org_site_keys``
-      so the site can be looked up by Crunchbase uuid, EIN or NZI id (D16).
-    - anything else (``max_age_days``, ``retry_failed_after_days``, ...) is passed through.
-      ``max_errors`` defaults to this function's.
+    ``firecrawl``: ``credit_ceiling`` (required), ``org_id_columns`` and any other
+    ``scrape_websites_firecrawl`` argument; ``get_website_summaries`` describes each.
 
     LinkedIn's site is tried for an org whose source URL is blank, or whose site Firecrawl
     reached without getting usable text: dead, blocked, parked, garbled or empty. A
@@ -782,8 +798,8 @@ def run_pipeline(
     docs/FIRECRAWL_ADAPTER_PLAN.md, with ``final_host`` from the new scrape tables, not the S3
     domain cache, whose redirect half D15 retires.
 
-    ``firecrawl`` (off by default): scrape websites through Firecrawl into the v2 tables; see
-    ``get_scraped_df_firecrawl``. Its ``credit_ceiling`` covers the whole run: the scrape for
+    ``firecrawl`` (off by default): scrape websites through Firecrawl into the v2 tables;
+    ``get_website_summaries`` says what goes in it. Its ``credit_ceiling`` covers the whole run: the scrape for
     orgs missing a description and the scrape of the relevant orgs. With ``site_owner_check``,
     the check reads ``final_host`` from that scrape unless told otherwise. The website quality
     gate then reads the same v2 text the summarizer read.
