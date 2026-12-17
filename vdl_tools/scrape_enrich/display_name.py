@@ -35,6 +35,15 @@ Giving Tuesday orgs, 100 from each of four kinds (DBA, name joined from two line
 all capitals, already mixed case). On the 90 where the three disagreed, judged by
 hand, it was wrong least often and broke the fewest rules. Other sources have not
 been measured.
+
+With ``site_owner=True``, ``pick_names`` also says who the website belongs to:
+the organization itself, the organization under a new name, a company that
+acquired it, or someone unrelated (another business, a domain for sale, a
+hijack). Only websites that end up on another domain are asked
+(``SITE_OWNER_RULE``, with ``SITE_OWNER_REQUEST``); the rest are its own. Rule 3 already makes the model judge this to choose
+the name; the answer is kept so ``enrichment_pipeline`` can keep an acquirer's or
+a stranger's text out of the website summaries (D18, VIB-236). The plain prompts
+are unchanged, so their cached answers stay valid.
 """
 
 import re
@@ -44,7 +53,7 @@ import pandas as pd
 from pydantic import BaseModel, ValidationError
 
 from vdl_tools.scrape_enrich.scraper.text_quality import classify_text_quality
-from vdl_tools.scrape_enrich.url_keys import extract_website_name
+from vdl_tools.scrape_enrich.url_keys import extract_website_name, website_domain
 from vdl_tools.scrape_enrich.website_quality import combined_texts, final_domain
 from vdl_tools.shared_tools.openai.prompt_response_cache_sql import PromptResponseCacheSQL
 from vdl_tools.shared_tools.tools.logger import logger
@@ -52,6 +61,12 @@ from vdl_tools.shared_tools.tools.logger import logger
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 DEFAULT_REASONING = {"effort": "low"}
 DEFAULT_MAX_TEXT_WORDS = 1000
+# Who owns a website is only asked when it ends up on another domain, and needs a model that
+# reads what the page says ("formerly X", "a Y company"). On D10's 190 redirected orgs
+# (VIB-236) gpt-oss-120b matched DeepSeek V4 Pro's keep-or-drop on 168, V4.1 Flash on 177.
+# It reasons ~900 tokens per answer, so the 2,000-token default cut answers off.
+# Model choice across pipeline tasks: docs/LLM_MODEL_CHOICE.md.
+SITE_OWNER_REQUEST = {"model": "deepseek/deepseek-v4.1-flash", "max_output_tokens": 8000, "max_text_words": 300}
 MAX_SIBLINGS = 8
 
 PROMPT = """You choose the name an organization should be displayed under.
@@ -102,11 +117,43 @@ Keep every word of the filed name. Do not replace it with the website's name or 
 Answer with the name, its source (always "legal_name"), your confidence ("high", "medium" or "low"), and one short sentence explaining the choice."""
 
 
+SITE_OWNERS = ("own", "rebrand", "acquirer", "unrelated", "unknown")
+# Website text from these owners is not the organization's own and is kept out of its summaries.
+OFF_SITE_OWNERS = frozenset({"acquirer", "unrelated"})
+
+SITE_OWNER_RULE = """Also say who the website belongs to, judging by its text and the domain it ends up on:
+- "own": the organization's own website.
+- "rebrand": the same organization under a new name or domain, or its successor that says it was formerly or grew out of it.
+- "acquirer": a different company or organization that bought, merged with or absorbed it. The website may mention it as a product line, a brand or an acquisition, but describes the new owner.
+- "unrelated": anyone else: another business, a domain for sale, a gambling or spam site, or a page that has nothing to do with the organization.
+- "unknown": the website text is missing or too thin to tell.
+When the website belongs to an acquirer or is unrelated, rule 3 does not let you take a name from it."""
+
+
+def with_site_owner(prompt):
+    """``prompt`` with ``SITE_OWNER_RULE`` added before its answer instruction, and the site owner asked for."""
+    head, sep, answer = prompt.rpartition("\n\nAnswer with ")
+    if not sep:
+        raise ValueError("prompt has no answer instruction to extend")
+    return f"{head}\n\n{SITE_OWNER_RULE}{sep}{answer} Also give the website's owner."
+
+
+PROMPT_SITE_OWNER = with_site_owner(PROMPT)
+PROMPT_SHARED_SITE_OWNER = with_site_owner(PROMPT_SHARED_SITE)
+
+
 class NameChoice(BaseModel):
     display_name: str
     source: Literal["legal_name", "dba", "website"]
     confidence: Literal["high", "medium", "low"]
     reason: str
+
+
+class NameSiteChoice(NameChoice):
+    site_owner: Literal[SITE_OWNERS]
+
+
+ANSWER_FORMATS = {PROMPT_SITE_OWNER: NameSiteChoice, PROMPT_SHARED_SITE_OWNER: NameSiteChoice}
 
 
 def _clean(value):
@@ -189,11 +236,14 @@ def build_input_text(
     siblings_col=None,
     max_siblings=MAX_SIBLINGS,
     max_text_words=DEFAULT_MAX_TEXT_WORDS,
+    final_host_col=None,
 ):
     """The model input for one org: one labelled line per field that has a value.
 
     ``siblings_col`` holds a list of the names of the other organizations that use the
     same website; they are listed after the website, for the ``PROMPT_SHARED_SITE`` rule.
+    ``final_host_col`` holds the host the website ended up on after redirects, for the
+    ``SITE_OWNER_RULE``.
     """
     fields = [
         ("Legal name", name_col),
@@ -202,6 +252,7 @@ def build_input_text(
         ("DBA", dba_col),
         ("DBA field as filed", dba_field_col),
         ("Website", website_col),
+        ("Website ends up on", final_host_col),
     ]
     lines = []
     for label, col in fields:
@@ -267,10 +318,11 @@ def pick_display_names(
         )
         for _, row in df.iterrows()
     ]
+    answer_format = ANSWER_FORMATS.get(prompt, NameChoice)
     request_kwargs = {"reasoning": reasoning} if reasoning else {}
     results = cache.bulk_get_cache_or_run(
         given_ids_texts=ids_texts,
-        text_format=NameChoice,
+        text_format=answer_format,
         max_output_tokens=max_output_tokens,
         max_workers=max_workers,
         max_errors=max_errors,
@@ -280,7 +332,7 @@ def pick_display_names(
     rows = []
     for given_id, result in results.items():
         try:
-            choice = NameChoice.model_validate_json(result["response_text"])
+            choice = answer_format.model_validate_json(result["response_text"])
         except ValidationError:
             continue
         rows.append(
@@ -293,7 +345,7 @@ def pick_display_names(
             }
         )
     logger.info("Display names: %d of %d orgs have a usable answer", len(rows), len(ids_texts))
-    return pd.DataFrame(rows, columns=[id_col, *NameChoice.model_fields])
+    return pd.DataFrame(rows, columns=[id_col, *answer_format.model_fields])
 
 
 NAME_KEY_DROP_RE = re.compile(r"\b(inc|incorporated|llc|ltd|nfp|corp|the)\b")
@@ -422,11 +474,15 @@ def site_siblings(names, sites):
 
 def _ask(rows, session, **kwargs):
     if rows.empty:
-        return pd.DataFrame(columns=[kwargs["id_col"], *NameChoice.model_fields])
+        answer_format = ANSWER_FORMATS.get(kwargs.get("prompt"), NameChoice)
+        return pd.DataFrame(columns=[kwargs["id_col"], *answer_format.model_fields])
     return pick_display_names(rows, session, **kwargs)
 
 
-def pick_names(df, session, id_col, name_col, choose=True, domain_cache=None, refuse=None, **input_kwargs):
+def pick_names(
+    df, session, id_col, name_col, choose=True, domain_cache=None, refuse=None, site_owner=False,
+    site_owner_request=SITE_OWNER_REQUEST, **input_kwargs
+):
     """The display name the model gives each row, for the rows that get a usable answer.
 
     With ``choose``, the model chooses among the filed name, the DBA and the website (``PROMPT``). A
@@ -455,15 +511,28 @@ def pick_names(df, session, id_col, name_col, choose=True, domain_cache=None, re
         ``website_quality.load_domain_cache`` output, to find rows whose websites redirect to one site.
     refuse : callable, optional
         ``refuse(answers, rows)`` -> a boolean per answer, ``True`` for an answer not to use.
+    site_owner : bool, default False
+        Also say who the website belongs to, with ``choose``. A website that ends up on its own
+        domain (``final_host_col``, else ``domain_cache``; a domain neither knows counts as its
+        own) is ``"own"`` with no question asked. The others are asked with ``SITE_OWNER_RULE``
+        and ``site_owner_request``; the owner comes from that answer, even when its name is not
+        used and the row is named again from its filed name.
+    site_owner_request : dict, default ``SITE_OWNER_REQUEST``
+        ``pick_display_names`` arguments (model, output limit, text length) for the rows whose
+        website ends up on another domain.
     **input_kwargs
-        Passed to ``pick_display_names``: ``dba_col``, ``website_col``, ``summary_col``,
-        ``text_col``, ``max_errors``.
+        Passed to ``pick_display_names``: ``dba_col``, ``website_col``, ``final_host_col``,
+        ``summary_col``, ``text_col``, ``max_errors``.
 
     Returns
     -------
-    pandas.Series
-        id -> display name. Rows with no usable answer are left out.
+    pandas.Series or pandas.DataFrame
+        id -> display name. Rows with no usable answer are left out. With ``site_owner``, a
+        frame indexed by id with ``display_name`` and ``site_owner``, one row per row of
+        ``df`` that got either; a missing one is NaN.
     """
+    if site_owner and not choose:
+        raise ValueError("site_owner needs choose: the filed-name prompt does not look at the website")
     rows = df.assign(**{id_col: df[id_col].astype(str)})
     kwargs = dict(name_col=name_col, id_col=id_col, **input_kwargs)
     names = pd.Series(dtype=object)
@@ -473,10 +542,19 @@ def pick_names(df, session, id_col, name_col, choose=True, domain_cache=None, re
         sites = rows[website_col].map(lambda url: final_domain(url, domain_cache)) if website_col else pd.Series(None, index=rows.index)
         rows = rows.assign(siblings=site_siblings(rows[name_col], sites))
         shared = rows["siblings"].map(len) > 0
+        own = rows[website_col].map(website_domain) if website_col else pd.Series(None, index=rows.index)
+        moved = pd.Series(False, index=rows.index)
+        if site_owner:
+            final_host_col = input_kwargs.get("final_host_col")
+            final = rows[final_host_col].map(lambda host: website_domain(host) if isinstance(host, str) and host else None) if final_host_col else sites
+            moved = final.notna() & own.notna() & (final != own)
+        ask_moved = {**kwargs, **site_owner_request}
         answers = pd.concat(
             [
-                _ask(rows[~shared], session, prompt=PROMPT, **kwargs),
-                _ask(rows[shared], session, prompt=PROMPT_SHARED_SITE, siblings_col="siblings", **kwargs),
+                _ask(rows[~shared & ~moved], session, prompt=PROMPT, **kwargs),
+                _ask(rows[shared & ~moved], session, prompt=PROMPT_SHARED_SITE, siblings_col="siblings", **kwargs),
+                _ask(rows[~shared & moved], session, prompt=PROMPT_SITE_OWNER, **ask_moved),
+                _ask(rows[shared & moved], session, prompt=PROMPT_SHARED_SITE_OWNER, siblings_col="siblings", **ask_moved),
             ],
             ignore_index=True,
         )
@@ -501,4 +579,10 @@ def pick_names(df, session, id_col, name_col, choose=True, domain_cache=None, re
         index=filed.index, dtype=bool,
     )
     logger.info("Display names: %d filed-name answers removed or replaced a word and were not used", int((~kept).sum()))
-    return pd.concat([names, filed[kept]])
+    names = pd.concat([names, filed[kept]])
+    if not site_owner:
+        return names
+    asked = answers.set_index(id_col)["site_owner"] if "site_owner" in answers else pd.Series(dtype=object)
+    owners = pd.concat([pd.Series("own", index=rows.loc[~moved & own.notna(), id_col]), asked.dropna()])
+    logger.info("Site owners: %d websites end up on another domain and were asked; %s", int(moved.sum()), owners.value_counts().to_dict())
+    return pd.DataFrame({"display_name": names, "site_owner": owners})

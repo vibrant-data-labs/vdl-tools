@@ -315,3 +315,102 @@ def test_without_choose_every_row_only_gets_its_filed_name_cased(monkeypatch):
     names = display_name.pick_names(network(), None, "id", "Organization", choose=False, website_col="Website")
     assert [c["prompt"] for c in picker.calls] == [PROMPT_FILED_NAME]
     assert names.to_dict() == {"x": "Harlow Youth Clubs"}
+
+
+# --- site owner (D18) ---------------------------------------------------------
+
+
+def test_site_owner_prompts_add_the_rule_and_leave_the_plain_prompts_alone():
+    for plain, with_owner in [
+        (PROMPT, display_name.PROMPT_SITE_OWNER),
+        (PROMPT_SHARED_SITE, display_name.PROMPT_SHARED_SITE_OWNER),
+    ]:
+        assert display_name.SITE_OWNER_RULE not in plain  # cached answers to the plain prompts stay valid
+        assert display_name.SITE_OWNER_RULE in with_owner
+        assert with_owner.startswith(plain.rpartition("\n\nAnswer with ")[0])
+        assert with_owner.endswith("Also give the website's owner.")
+    assert display_name.SHARED_SITE_RULE in display_name.PROMPT_SHARED_SITE_OWNER
+
+
+def test_the_host_the_website_ends_up_on_is_sent_after_it():
+    row = {**ROW, "final_host": "nov.com"}
+    text = build_input_text(row, "Organization", website_col="website", final_host_col="final_host")
+    assert text.splitlines()[-2:] == ["Website: harlowyouth.org", "Website ends up on: nov.com"]
+
+
+def test_a_site_owner_prompt_asks_for_and_returns_the_owner(monkeypatch):
+    seen = {}
+
+    class OwnerCache(FakeCache):
+        def bulk_get_cache_or_run(self, given_ids_texts, text_format, **kwargs):
+            seen["format"] = text_format
+            choice = display_name.NameSiteChoice(
+                display_name="Keystone Tower Systems", source="legal_name", confidence="high",
+                reason="The website is NOV's.", site_owner="acquirer",
+            )
+            return {given_ids_texts[0][0]: {"response_text": choice.model_dump_json()}}
+
+    monkeypatch.setattr(display_name, "PromptResponseCacheSQL", OwnerCache)
+    df = pd.DataFrame([{"id": "k", "Organization": "KEYSTONE TOWER SYSTEMS"}])
+    result = pick_display_names(df, None, "Organization", prompt=display_name.PROMPT_SITE_OWNER)
+    assert seen["format"] is display_name.NameSiteChoice
+    assert result[["display_name", "site_owner"]].to_dict("records") == [
+        {"display_name": "Keystone Tower Systems", "site_owner": "acquirer"}
+    ]
+    # The plain prompt still asks for a NameChoice, so LFT's cached answers keep parsing.
+    pick_display_names(df, None, "Organization")
+    assert seen["format"] is NameChoice
+
+
+class OwnerPicker(AnswerPicker):
+    """``AnswerPicker`` whose answers also carry a site owner: ``(name, confidence, owner)``."""
+
+    def __call__(self, rows, session, name_col, id_col, prompt=None, **kwargs):
+        out = super().__call__(rows, session, name_col, id_col, prompt=prompt, **kwargs)
+        if prompt in (display_name.PROMPT_SITE_OWNER, display_name.PROMPT_SHARED_SITE_OWNER):
+            out["site_owner"] = [self.owners[i] for i in out[id_col]]
+        return out
+
+
+def test_only_websites_that_end_up_elsewhere_are_asked_who_owns_them(monkeypatch):
+    picker = OwnerPicker(
+        {
+            (PROMPT_SHARED_SITE, "n"): ("Riverbend North", "high"),
+            (PROMPT_SHARED_SITE, "s"): ("Riverbend South", "high"),
+            (display_name.PROMPT_SITE_OWNER, "x"): ("Somebody Else", "low"),
+            (PROMPT_FILED_NAME, "x"): ("Harlow Youth Clubs", "high"),
+        }
+    )
+    picker.owners = {"x": "unrelated"}
+    monkeypatch.setattr(display_name, "pick_display_names", picker)
+    rows = network().assign(Final=["riverbend.org", "www.riverbend.org", "nov.com"])
+    out = display_name.pick_names(
+        rows, None, "id", "Organization", site_owner=True, website_col="Website", final_host_col="Final"
+    )
+    assert [(c["prompt"], c["ids"]) for c in picker.calls] == [
+        (PROMPT_SHARED_SITE, ["n", "s"]), (display_name.PROMPT_SITE_OWNER, ["x"]), (PROMPT_FILED_NAME, ["x"])
+    ]
+    plain, owner, filed = picker.calls
+    assert "model" not in plain and "model" not in filed
+    assert {k: owner[k] for k in display_name.SITE_OWNER_REQUEST} == display_name.SITE_OWNER_REQUEST
+    # The owner comes from the first answer even though its name was not used.
+    assert out.sort_index().to_dict("index") == {
+        "n": {"display_name": "Riverbend North", "site_owner": "own"},
+        "s": {"display_name": "Riverbend South", "site_owner": "own"},
+        "x": {"display_name": "Harlow Youth Clubs", "site_owner": "unrelated"},
+    }
+
+
+def test_redirects_for_the_site_owner_can_come_from_the_domain_cache(monkeypatch):
+    picker = OwnerPicker({})
+    picker.owners = {}
+    monkeypatch.setattr(display_name, "pick_display_names", picker)
+    cache = {"old-harlow.org": {"final_domain": "nov.com"}}
+    display_name.pick_names(network(), None, "id", "Organization", site_owner=True, domain_cache=cache, website_col="Website")
+    asked = [c["ids"] for c in picker.calls if c["prompt"] == display_name.PROMPT_SITE_OWNER]
+    assert asked == [["x"]]
+
+
+def test_site_owner_needs_choose():
+    with pytest.raises(ValueError):
+        display_name.pick_names(network(), None, "id", "Organization", choose=False, site_owner=True)
