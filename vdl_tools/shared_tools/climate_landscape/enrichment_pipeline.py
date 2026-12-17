@@ -7,6 +7,7 @@ import pandas as pd
 from vdl_tools.scrape_enrich.scraper.firecrawl.client import VENDOR_ERROR
 from vdl_tools.scrape_enrich.scraper.firecrawl.org_site_keys import normalize_org_id
 from vdl_tools.scrape_enrich.scraper.firecrawl.pipeline import scrape_websites_firecrawl
+from vdl_tools.scrape_enrich.url_keys import website_domain
 from vdl_tools.shared_tools.database_cache.database_models.web_scraping import ScrapeRun
 
 import socket; socket.setdefaulttimeout(30)
@@ -466,9 +467,20 @@ def get_scraped_df_firecrawl(
             linkedin_website.get(linkedin_id, current)
             for linkedin_id, current in zip(linkedin_ids, df.loc[fallback, canonical_website_column], strict=True)
         ]
+        # Only sites this run has not tried. LinkedIn often lists the same dead site, and an org
+        # LinkedIn has no site for keeps its source URL: fetching those again would retry a
+        # failed site twice in one run.
+        def site(url):  # www.dead.org is the site dead.org failed on
+            return website_domain(url) or key(url)
+
+        tried = set(df_web['home_url'].map(site))
+        new_site = fallback & ~df[canonical_website_column].map(site).isin(tried)
+        logger.info("Websites: LinkedIn gave %d of %d orgs a site not tried this run", int(new_site.sum()), int(fallback.sum()))
         left = ceiling - credits_used_since(since)
-        if left > 0:
-            frames.append(scrape(canonical_website_column, fallback, left))
+        if not new_site.any():
+            pass
+        elif left > 0:
+            frames.append(scrape(canonical_website_column, new_site, left))
         else:
             logger.warning("Websites: credit ceiling reached; LinkedIn's sites are not scraped this run")
 

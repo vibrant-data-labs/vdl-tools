@@ -140,3 +140,33 @@ def test_evidence_uses_the_verdict_the_scrape_stored_when_there_is_one():
 
     assert evidence.loc["v2", "text_quality"] == "parked"
     assert evidence.loc["inhouse", "text_quality"] == "ok"
+
+
+def test_with_firecrawl_the_scrape_is_the_liveness_check(monkeypatch):
+    # The in-house probe is not run: a site Firecrawl just read is up, one it last failed is down.
+    from contextlib import contextmanager
+
+    @contextmanager
+    def no_session(*_a, **_k):
+        yield None
+
+    def probe(*_a, **_k):
+        raise AssertionError("the in-house liveness probe ran")
+
+    real = "Real org text about climate work, long enough to clear the thin threshold. " * 5
+    monkeypatch.setattr(wq, "get_session", no_session)
+    monkeypatch.setattr(wq, "fresh_alive_check", probe)
+    monkeypatch.setattr(wq, "combined_texts_v2", lambda keys, session: {
+        "read.org": (real, 0, "ok"), "failed-since.org": (real, 2, "ok"),
+    })
+    df = pd.DataFrame({
+        "id": ["read", "failed"],
+        "Website": ["https://read.org", "https://failed-since.org"],
+        "extracted_website_key": ["read.org", "failed-since.org"],
+        "Website Summary": ["A climate org.", "A climate org."],
+    })
+
+    _, decisions = wq.gate_websites(df, domain_cache_uri=None, resolve=False, scrape_backend="firecrawl")
+
+    action = decisions.set_index("id")["action"]
+    assert action["read"] == "" and action["failed"] == "remove_url"

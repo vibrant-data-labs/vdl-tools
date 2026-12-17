@@ -534,7 +534,8 @@ def gate_websites(
     ``decisions_path``: the curated decisions CSV; ``review_path``: the review
     xlsx to write. Both optional. Look all three up in the project's paths config.
     ``fresh_check`` re-probes domains with scraped text whose liveness answer
-    is older than ``FRESH_VALID_DAYS`` days.
+    is older than ``FRESH_VALID_DAYS`` days. With ``scrape_backend="firecrawl"`` the scrape
+    itself is that check, and nothing is probed.
     """
     cache = (
         resolve_for_frame(df, domain_cache_uri) if resolve
@@ -545,7 +546,15 @@ def gate_websites(
         scraped = read(df.get("extracted_website_key", pd.Series(dtype=str)), session)
 
     evidence = website_evidence(df, cache, scraped, id_col=id_col)
-    if fresh_check:
+    if fresh_check and scrape_backend == "firecrawl":
+        # Firecrawl's last fetch is the fresh check: a site whose last scrape stored text, with no
+        # error since, was reached within the scrape's max_age_days. The in-house probe is refused
+        # by sites a browser reads (D12: it called 2 of 88 sites down that Firecrawl had just read).
+        keys = df.get("extracted_website_key", pd.Series("", index=df.index)).fillna("")
+        evidence["fresh_alive"] = keys.map(
+            lambda k: bool(scraped.get(k) and scraped[k][0] and not scraped[k][1])
+        )
+    elif fresh_check:
         live_domains = evidence.loc[evidence["scraped_chars"].fillna(0) > 0, "domain"]
         fresh = fresh_alive_check(live_domains, domain_cache_uri, cache=cache)
         logger.info(

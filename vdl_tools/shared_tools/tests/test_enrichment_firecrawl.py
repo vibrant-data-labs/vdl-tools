@@ -150,3 +150,23 @@ def test_the_site_owner_check_reads_final_host_from_the_scrape(stubs, monkeypatc
     assert asked["final_host_col"] == "final_host" and asked["hosts"]["moved"] == "acquirer.com"
     summary = df.set_index("id")["Website Summary"]
     assert summary["good"] == "summary of https://good.org" and pd.isna(summary["moved"])
+
+
+def test_linkedin_sites_already_tried_this_run_are_not_scraped_again(stubs, monkeypatch):
+    # Coresignal lists dead's own failed site (another spelling) and has no site for parked.
+    sites = {"dead": "http://www.dead.org/", "nosource": LINKEDIN_SITE}
+
+    def coresignal(urls, **_kwargs):
+        stubs["linkedin"] = sorted(urls)
+        return pd.DataFrame({
+            "original_id": [u.replace("https://www.", "https://") + "/" for u in urls],
+            "website": [sites.get(u.rsplit("/", 1)[1]) for u in urls],
+        })
+
+    monkeypatch.setattr(ep.li, "scrape_organizations_psql", coresignal)
+    _, df = ep.get_scraped_df(_orgs(), firecrawl=FIRECRAWL)
+
+    first, second = stubs["scrapes"]
+    assert second["urls"] == [LINKEDIN_SITE]  # dead.org and parked.org were tried by the first
+    website = df.set_index("id")["Website"]
+    assert website["dead"] == "http://www.dead.org/" and website["parked"] == "https://parked.org"
