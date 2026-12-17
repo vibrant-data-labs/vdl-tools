@@ -61,3 +61,24 @@ def test_an_org_without_a_linkedin_match_keeps_its_website():
     out = combine_cb_cd_li(_orgs(), li).set_index("id")
     assert out.loc["b", "Website"] == "https://bayoucitywaterkeeper.org"
     assert pd.isna(out.loc["b", "Website LinkedIn"])
+
+
+def test_without_a_chosen_website_the_source_comes_first_and_linkedin_fills_blanks():
+    # A caller that combines without summarizing websites first.
+    out = combine_cb_cd_li(_orgs().drop(columns="Website"), _linkedin()).set_index("id")
+    assert out["Website"].to_dict() == {
+        "a": "https://healthyeating.org",
+        "b": "https://bayoucitywaterkeeper.org",
+        "c": "https://nosource.org",
+    }
+
+
+def test_a_blank_website_gets_linkedins_site():
+    orgs = _orgs()
+    orgs["Website"] = ["", None, float("nan")]
+    out = combine_cb_cd_li(orgs, _linkedin()).set_index("id")
+    assert out["Website"].to_dict() == {
+        "a": "https://dairycouncilofca.org",
+        "b": "https://linktr.ee/BayouCityWaterkeeper",
+        "c": "https://nosource.org",
+    }
