@@ -82,3 +82,10 @@ def test_a_blank_website_gets_linkedins_site():
         "b": "https://linktr.ee/BayouCityWaterkeeper",
         "c": "https://nosource.org",
     }
+
+
+def test_the_callers_linkedin_frame_is_left_as_it_was():
+    li = _linkedin()
+    before = li.copy()
+    combine_cb_cd_li(_orgs(), li)
+    pd.testing.assert_frame_equal(li, before)
