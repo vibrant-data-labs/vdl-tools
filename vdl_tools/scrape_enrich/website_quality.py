@@ -283,10 +283,13 @@ def combined_texts(keys, session):
 
 
 def combined_texts_v2(keys, session):
-    """``extracted_website_key -> (combined_text, num_errors, text_quality)`` from the v2 tables.
+    """``extracted_website_key -> (combined_text, num_errors, text_quality, last_attempt_at)``
+    from the v2 tables.
 
     What the summarizer read when the pipeline scraped through Firecrawl, with the verdict the
     scrape stored, so the gate judges the same text by the same verdict instead of reclassifying.
+    ``last_attempt_at`` is when Firecrawl last fetched the site: serving it from the tables
+    does not move it, so it says how fresh the scrape's "the site is up" is.
     """
     keys = sorted({k for k in keys if k})
     out = {}
@@ -297,9 +300,20 @@ def combined_texts_v2(keys, session):
             WebPagesParsedV2.combined_text,
             WebPagesParsedV2.num_errors,
             WebPagesParsedV2.text_quality,
+            WebPagesParsedV2.last_attempt_at,
         ).filter(WebPagesParsedV2.cleaned_home_key.in_(chunk)):
-            out[row.cleaned_home_key] = (row.combined_text or "", row.num_errors or 0, row.text_quality or "")
+            out[row.cleaned_home_key] = (
+                row.combined_text or "", row.num_errors or 0, row.text_quality or "", row.last_attempt_at,
+            )
     return out
+
+
+def _fetched_ok_since(entry, cutoff):
+    """Whether a ``combined_texts_v2`` entry shows Firecrawl read the site at or after ``cutoff``."""
+    if not entry:
+        return False
+    text, num_errors, _verdict, last_attempt_at = entry
+    return bool(text) and not num_errors and last_attempt_at is not None and last_attempt_at >= cutoff
 
 
 def website_evidence(df, domain_cache, scraped=None, id_col="id"):
@@ -534,8 +548,8 @@ def gate_websites(
     ``decisions_path``: the curated decisions CSV; ``review_path``: the review
     xlsx to write. Both optional. Look all three up in the project's paths config.
     ``fresh_check`` re-probes domains with scraped text whose liveness answer
-    is older than ``FRESH_VALID_DAYS`` days. With ``scrape_backend="firecrawl"`` the scrape
-    itself is that check, and nothing is probed.
+    is older than ``FRESH_VALID_DAYS`` days. With ``scrape_backend="firecrawl"``, a Firecrawl
+    fetch within those days that stored text is that check; older ones are probed as before.
     """
     cache = (
         resolve_for_frame(df, domain_cache_uri) if resolve
@@ -546,22 +560,23 @@ def gate_websites(
         scraped = read(df.get("extracted_website_key", pd.Series(dtype=str)), session)
 
     evidence = website_evidence(df, cache, scraped, id_col=id_col)
-    if fresh_check and scrape_backend == "firecrawl":
-        # Firecrawl's last fetch is the fresh check: a site whose last scrape stored text, with no
-        # error since, was reached within the scrape's max_age_days. The in-house probe is refused
-        # by sites a browser reads (D12: it called 2 of 88 sites down that Firecrawl had just read).
-        keys = df.get("extracted_website_key", pd.Series("", index=df.index)).fillna("")
-        evidence["fresh_alive"] = keys.map(
-            lambda k: bool(scraped.get(k) and scraped[k][0] and not scraped[k][1])
-        )
-    elif fresh_check:
-        live_domains = evidence.loc[evidence["scraped_chars"].fillna(0) > 0, "domain"]
-        fresh = fresh_alive_check(live_domains, domain_cache_uri, cache=cache)
+    if fresh_check:
+        has_text = evidence["scraped_chars"].fillna(0) > 0
+        recent = pd.Series(False, index=evidence.index)
+        if scrape_backend == "firecrawl":
+            # A Firecrawl fetch in the last FRESH_VALID_DAYS that stored text, with no error since,
+            # is the fresh check: the in-house probe is refused by sites a browser reads (D12: it
+            # called 2 of 88 sites down that Firecrawl had just read). Good text is not re-fetched
+            # unless max_age_days says so, so an older fetch proves nothing and is probed as before.
+            cutoff = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(days=FRESH_VALID_DAYS)
+            keys = df.get("extracted_website_key", pd.Series("", index=df.index)).fillna("")
+            recent = keys.map(lambda k: _fetched_ok_since(scraped.get(k), cutoff)).astype(bool)
+        fresh = fresh_alive_check(evidence.loc[has_text & ~recent, "domain"], domain_cache_uri, cache=cache)
         logger.info(
-            "Website quality: fresh-checked %d domain(s) with scraped text, %d alive",
-            len(fresh), sum(fresh.values()),
+            "Website quality: %d domain(s) up by a recent scrape; probed %d with scraped text, %d alive",
+            int(recent.sum()), len(fresh), sum(fresh.values()),
         )
-        evidence["fresh_alive"] = evidence["domain"].map(fresh)
+        evidence["fresh_alive"] = evidence["domain"].map(fresh).where(~recent, True)
     manual = load_website_decisions(decisions_path, set(df[id_col].astype(str)))
     decisions = decide_actions(evidence, manual, id_col=id_col)
 

@@ -371,6 +371,24 @@ FIRECRAWL_FRAME_COLUMNS = [
 ]
 
 
+def firecrawl_budget_left(firecrawl, since):
+    """``firecrawl`` with its ``credit_ceiling`` less what was spent since ``since``.
+
+    One ceiling for several scrapes: ``run_pipeline`` calls this before each. ``None`` and a dict
+    without a ceiling pass through (``get_scraped_df_firecrawl`` says what is missing). Raises
+    ``RuntimeError`` once the ceiling is spent: a rerun serves fetched sites from the tables.
+    """
+    if firecrawl is None or "credit_ceiling" not in firecrawl:
+        return firecrawl
+    left = firecrawl["credit_ceiling"] - credits_used_since(since)
+    if left <= 0:
+        raise RuntimeError(
+            f"Firecrawl credit ceiling of {firecrawl['credit_ceiling']} is used up; "
+            "raise it or rerun (fetched sites are served from the cache)"
+        )
+    return {**firecrawl, "credit_ceiling": left}
+
+
 def get_scraped_df_firecrawl(
     df,
     firecrawl,
@@ -770,16 +788,7 @@ def run_pipeline(
     run_started = utcnow()
 
     def firecrawl_left():
-        """``firecrawl`` with what is left of its credit ceiling, or None."""
-        if firecrawl is None or "credit_ceiling" not in firecrawl:
-            return firecrawl  # get_scraped_df_firecrawl says what is missing
-        left = firecrawl.get("credit_ceiling", 0) - credits_used_since(run_started)
-        if left <= 0:
-            raise RuntimeError(
-                f"Firecrawl credit ceiling of {firecrawl.get('credit_ceiling')} is used up; "
-                "raise it or rerun (fetched sites are served from the cache)"
-            )
-        return {**firecrawl, "credit_ceiling": left}
+        return firecrawl_budget_left(firecrawl, run_started)
 
     log_major_step("loading pre-processed combined crunchbase + candid data")
     if enrich_input_uri:

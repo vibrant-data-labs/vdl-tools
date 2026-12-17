@@ -186,3 +186,19 @@ def test_final_host_falls_back_to_the_scraped_source_when_website_arrived_differ
     _, df = ep.get_scraped_df(orgs, firecrawl=FIRECRAWL)
 
     assert df.set_index("id").loc["moved", "final_host"] == "acquirer.com"
+
+
+def test_run_pipeline_holds_every_scrape_to_one_ceiling(monkeypatch):
+    spent = {"credits": 0.0}
+    monkeypatch.setattr(ep, "credits_used_since", lambda since: spent["credits"])
+    firecrawl = {"credit_ceiling": 100, "org_id_columns": {"crunchbase": "uuid"}}
+
+    assert ep.firecrawl_budget_left(firecrawl, since=None)["credit_ceiling"] == 100
+    spent["credits"] = 70  # the scrape for orgs missing a description
+    second = ep.firecrawl_budget_left(firecrawl, since=None)
+    assert second == {"credit_ceiling": 30, "org_id_columns": {"crunchbase": "uuid"}}
+    spent["credits"] = 100
+    with pytest.raises(RuntimeError, match="used up"):
+        ep.firecrawl_budget_left(firecrawl, since=None)
+    assert ep.firecrawl_budget_left(None, since=None) is None
+    assert ep.firecrawl_budget_left({"org_id_columns": {}}, since=None) == {"org_id_columns": {}}

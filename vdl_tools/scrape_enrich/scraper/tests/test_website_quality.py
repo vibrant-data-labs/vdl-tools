@@ -142,34 +142,42 @@ def test_evidence_uses_the_verdict_the_scrape_stored_when_there_is_one():
     assert evidence.loc["inhouse", "text_quality"] == "ok"
 
 
-def test_with_firecrawl_the_scrape_is_the_liveness_check(monkeypatch):
-    # The in-house probe is not run: a site Firecrawl just read is up, one it last failed is down.
+def test_with_firecrawl_a_recent_scrape_is_the_liveness_check_and_older_ones_are_probed(monkeypatch):
+    # Recently read: up, not probed. Failed since, or read too long ago to count: probed as before.
     from contextlib import contextmanager
 
     @contextmanager
     def no_session(*_a, **_k):
         yield None
 
-    def probe(*_a, **_k):
-        raise AssertionError("the in-house liveness probe ran")
+    probed = []
 
+    def probe(domains, uri, cache=None, **_k):
+        probed.extend(sorted(domains))
+        return {d: d == "read-long-ago.org" for d in domains}  # the old site is still up
+
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    long_ago = now - dt.timedelta(days=wq.FRESH_VALID_DAYS + 1)
     real = "Real org text about climate work, long enough to clear the thin threshold. " * 5
     monkeypatch.setattr(wq, "get_session", no_session)
     monkeypatch.setattr(wq, "fresh_alive_check", probe)
     monkeypatch.setattr(wq, "combined_texts_v2", lambda keys, session: {
-        "read.org": (real, 0, "ok"), "failed-since.org": (real, 2, "ok"),
+        "read.org": (real, 0, "ok", now),
+        "failed-since.org": (real, 2, "ok", now),
+        "read-long-ago.org": (real, 0, "ok", long_ago),
     })
     df = pd.DataFrame({
-        "id": ["read", "failed"],
-        "Website": ["https://read.org", "https://failed-since.org"],
-        "extracted_website_key": ["read.org", "failed-since.org"],
-        "Website Summary": ["A climate org.", "A climate org."],
+        "id": ["read", "failed", "old"],
+        "Website": ["https://read.org", "https://failed-since.org", "https://read-long-ago.org"],
+        "extracted_website_key": ["read.org", "failed-since.org", "read-long-ago.org"],
+        "Website Summary": ["A climate org."] * 3,
     })
 
     _, decisions = wq.gate_websites(df, domain_cache_uri=None, resolve=False, scrape_backend="firecrawl")
 
+    assert probed == ["failed-since.org", "read-long-ago.org"]
     action = decisions.set_index("id")["action"]
-    assert action["read"] == "" and action["failed"] == "remove_url"
+    assert action["read"] == "" and action["old"] == "" and action["failed"] == "remove_url"
 
 
 def test_a_v2_entry_without_a_stored_verdict_is_classified():
