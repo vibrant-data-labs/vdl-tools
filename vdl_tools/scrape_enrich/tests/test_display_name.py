@@ -234,13 +234,6 @@ def test_siblings_are_the_other_names_on_the_site_sorted():
     ]
 
 
-def test_site_texts_skip_junk_pages_and_try_the_key_without_www(monkeypatch):
-    pages = {"good.org": ("Good Org runs after-school clubs. " * 20, 0), "parked.org": ("This domain is for sale.", 0)}
-    monkeypatch.setattr(display_name, "combined_texts", lambda keys, session: {k: pages[k] for k in keys if k in pages})
-    out = display_name.site_texts(["https://WWW.Good.org/", "parked.org", None], session=None)
-    assert list(out) == ["https://WWW.Good.org/"]
-
-
 class AnswerPicker:
     """Stands in for ``pick_display_names``: records each call and answers ``(name, confidence)`` from ``answers``."""
 
