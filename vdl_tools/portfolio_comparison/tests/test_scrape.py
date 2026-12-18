@@ -138,3 +138,51 @@ def test_godaddy_for_sale_lander_is_parked(tmp_path):
     # The source site's "blocked" verdict ranks with parked, not past it.
     assert row["source_url_quality"] == "blocked"
     assert row["text_quality"] == "parked"
+
+
+def test_a_stored_firecrawl_verdict_is_used_not_reclassified(tmp_path):
+    # Real-looking text that Firecrawl's stored verdict called parked: the row is parked.
+    def scraper(urls, force=False):
+        return pd.DataFrame([{"cleaned_home_key": "woodgrove.example", "combined_text": LONG,
+                              "num_errors": 0, "text_quality": "parked"}])
+
+    acquired = acquired_frame().iloc[[2]]
+    out = scrape_texts(acquired, tmp_path, scraper=scraper, self_heal=False).set_index("customer_row_id")
+    assert out.at["r3", "source_url_quality"] == "parked"
+
+
+def test_firecrawl_scraper_keys_rows_and_retries_failures_when_forced(monkeypatch):
+    from vdl_tools.portfolio_comparison.enrichment import scrape as sc
+    from vdl_tools.scrape_enrich.scraper.firecrawl import pipeline
+
+    calls = []
+
+    def fake(urls, **kwargs):
+        calls.append(kwargs)
+        return pd.DataFrame({"home_url": urls, "combined_text": [LONG] * len(urls),
+                             "num_errors": [0] * len(urls), "text_quality": ["ok"] * len(urls)})
+
+    monkeypatch.setattr(pipeline, "scrape_websites_firecrawl", fake)
+    scrape = sc.firecrawl_scraper(credit_ceiling=100)
+    out = scrape(["https://www.Contoso.space/"])
+    scrape(["https://contoso.space"], force=True)
+
+    assert out["cleaned_home_key"].tolist() == [sc_key("https://www.Contoso.space/")]
+    assert calls[0] == {"credit_ceiling": 100}
+    assert calls[1] == {"credit_ceiling": 100, "retry_failed_after_days": 0}
+    assert sc.scraper_for(None) is sc._default_scraper
+
+
+def test_firecrawl_scraper_needs_a_ceiling():
+    import pytest
+
+    from vdl_tools.portfolio_comparison.enrichment.scrape import firecrawl_scraper
+
+    with pytest.raises(ValueError, match="credit_ceiling"):
+        firecrawl_scraper(credit_ceiling=0)
+
+
+def sc_key(url):
+    from vdl_tools.scrape_enrich.url_keys import extract_website_name
+
+    return extract_website_name(url)

@@ -62,6 +62,41 @@ def _default_scraper(urls: list[str], force: bool = False) -> pd.DataFrame:
     )
 
 
+def firecrawl_scraper(credit_ceiling: float, **kwargs):
+    """A ``scraper`` for :func:`scrape_texts` that reads and writes through the Firecrawl pipeline.
+
+    ``scrape_websites_firecrawl`` with ``credit_ceiling`` (required, > 0; take it from a free
+    ``dry_run``) and any of its other arguments in ``kwargs``. The texts it returns are the ones
+    stored in ``web_pages_parsed_v2``, which the summarizer reads too. ``force=True`` (the
+    self-heal retry) re-fetches the sites whose last attempt failed, instead of waiting out
+    ``retry_failed_after_days``; Firecrawl already skips TLS verification.
+
+        scrape_texts(acquired, results_dir, scraper=firecrawl_scraper(credit_ceiling=2_000))
+    """
+    if not credit_ceiling or credit_ceiling <= 0:
+        raise ValueError("firecrawl_scraper needs a credit_ceiling > 0; take it from a dry_run")
+
+    def scrape(urls: list[str], force: bool = False) -> pd.DataFrame:
+        from vdl_tools.scrape_enrich.scraper.firecrawl.pipeline import scrape_websites_firecrawl
+        from vdl_tools.scrape_enrich.url_keys import extract_website_name
+
+        if not urls:
+            return pd.DataFrame(columns=["cleaned_home_key", "combined_text", "num_errors"])
+        options = {**kwargs, **({"retry_failed_after_days": 0} if force else {})}
+        out = scrape_websites_firecrawl(urls, credit_ceiling=credit_ceiling, **options)
+        # scrape_texts looks texts up by the in-house key of each URL
+        return out.assign(cleaned_home_key=out["home_url"].map(extract_website_name))
+
+    return scrape
+
+
+def scraper_for(firecrawl_credit_ceiling: float | None = None):
+    """The in-house scraper, or :func:`firecrawl_scraper` when a credit ceiling is given."""
+    if firecrawl_credit_ceiling is None:
+        return _default_scraper
+    return firecrawl_scraper(credit_ceiling=firecrawl_credit_ceiling)
+
+
 def scrape_texts(
     acquired: pd.DataFrame,
     results_dir: str | Path,
@@ -70,6 +105,9 @@ def scrape_texts(
     liveness=None,
 ) -> pd.DataFrame:
     """Scrape each distinct domain once; fan texts back out to rows.
+
+    ``scraper`` is the in-house ``scrape_websites_psql`` by default; pass
+    :func:`firecrawl_scraper` to read the v2 tables through Firecrawl instead.
 
     Self-heal (pilot lesson, 2026-08-07): the shared scrape cache carries
     permanent-skip failures from historical runs, so a 'dead' verdict is
@@ -96,10 +134,17 @@ def scrape_texts(
     def _ingest(frame):
         for _, s in frame.iterrows():
             n_err = s.get("num_errors")
+            stored = s.get("text_quality")  # Firecrawl stores its verdict; in-house rows have none
             by_key[s["cleaned_home_key"]] = {
                 "text": s.get("combined_text"),
                 "num_errors": int(n_err) if pd.notna(n_err) else 0,
+                "quality": stored if isinstance(stored, str) and stored else None,
             }
+
+    def _quality(rec):
+        if rec is None:
+            return classify_text_quality(None, 1)
+        return rec["quality"] or classify_text_quality(rec["text"], rec["num_errors"])
 
     _ingest(scraped)
 
@@ -109,10 +154,7 @@ def scrape_texts(
             liveness = check_url_alive
         dead = []
         for d, url in url_by_domain.items():
-            rec = by_key.get(extract_website_name(url))
-            text = rec["text"] if rec else None
-            n_err = rec["num_errors"] if rec else 1
-            if classify_text_quality(text, n_err) in ("dead", "empty"):
+            if _quality(by_key.get(extract_website_name(url))) in ("dead", "empty"):
                 dead.append(d)
         alive = [d for d in dead if liveness(d)]
         if alive:
@@ -124,9 +166,9 @@ def scrape_texts(
 
     def _lookup(url):
         if not url:
-            return None, 0
+            return None, None
         rec = by_key.get(extract_website_name(url))
-        return (rec["text"], rec["num_errors"]) if rec else (None, 1)
+        return (rec["text"] if rec else None), _quality(rec)
 
     # Row verdict = the best verdict any of its sites earned. blocked and
     # garbled rank with parked: the site answered, but not with the org's
@@ -137,12 +179,10 @@ def scrape_texts(
 
     out_rows = []
     for _, t in targets.iterrows():
-        cust_text, cust_err = _lookup(t["customer_scrape_url"])
-        src_text, src_err = _lookup(t["source_scrape_url"])
-        cust_q = (classify_text_quality(cust_text, cust_err)
-                  if t["customer_domain"] else "no_url")
-        src_q = (classify_text_quality(src_text, src_err)
-                 if t["source_domain"] else "no_url")
+        cust_text, cust_q = _lookup(t["customer_scrape_url"])
+        src_text, src_q = _lookup(t["source_scrape_url"])
+        cust_q = cust_q if t["customer_domain"] else "no_url"
+        src_q = src_q if t["source_domain"] else "no_url"
         out_rows.append({
             "customer_row_id": t["customer_row_id"],
             "customer_domain": t["customer_domain"],
