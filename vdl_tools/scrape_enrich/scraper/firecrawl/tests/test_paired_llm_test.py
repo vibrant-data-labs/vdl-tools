@@ -1,5 +1,7 @@
 """The D3 measures: the numbers the adoption decision rests on come from these helpers."""
 
+import json
+
 import numpy as np
 import pandas as pd
 
@@ -46,3 +48,21 @@ def test_compare_reports_the_paired_difference_and_noise_tail():
 
 def test_order_key_is_stable():
     assert d3._order_key("abc") == d3._order_key("abc") != d3._order_key("abd")
+
+
+def test_seed_inhouse_chains_copies_only_the_in_house_rows(tmp_path):
+    src, dst = tmp_path / "d3", tmp_path / "rerun"
+    src.mkdir()
+    dst.mkdir()
+    rows = [{"chain": "firecrawl", "org_id": "a"}, {"chain": "inhouse", "org_id": "a"},
+            {"chain": "inhouse_rerun", "org_id": "a"}]
+    emb = [{"chain": "ws:firecrawl", "org_id": "a"}, {"chain": "ws:inhouse", "org_id": "a"}]
+    (src / "ws.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    (src / "emb.jsonl").write_text("\n".join(json.dumps(r) for r in emb) + "\n")
+    (src / "judge.jsonl").write_text(json.dumps({"chain": "pair", "org_id": "a"}) + "\n")
+
+    d3.seed_inhouse_chains(src, dst)
+
+    assert [json.loads(x)["chain"] for x in (dst / "ws.jsonl").read_text().splitlines()] == ["inhouse", "inhouse_rerun"]
+    assert [json.loads(x)["chain"] for x in (dst / "emb.jsonl").read_text().splitlines()] == ["ws:inhouse"]
+    assert not (dst / "judge.jsonl").exists()
