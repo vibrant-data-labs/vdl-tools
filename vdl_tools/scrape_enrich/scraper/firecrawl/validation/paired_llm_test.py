@@ -185,9 +185,21 @@ def _order_key(org_id: str) -> str:
     return hashlib.md5(f"{SEED}:{org_id}".encode()).hexdigest()
 
 
-def load_orgs(out_dir: Path, limit: int | None) -> pd.DataFrame:
-    """Orgs usable on either side, with both texts and the tracker's text fields."""
+def load_orgs(out_dir: Path, limit: int | None, firecrawl_frame: Path | None = None) -> pd.DataFrame:
+    """Orgs usable on either side, with both texts and the tracker's text fields.
+
+    ``firecrawl_frame`` replaces the pilot's rescored Firecrawl text with another run's text for
+    the same orgs: a parquet with ``cleaned_home_key``, ``combined_text`` and ``d10_usable``, such as
+    D10's ``d10_frame.parquet`` (the shipped pipeline's text). The in-house text is unchanged.
+    """
     rescore = read_dataframe(out_dir / "rescore_orgs.parquet")
+    if firecrawl_frame is not None:
+        shipped = read_dataframe(firecrawl_frame, columns=["cleaned_home_key", "combined_text", "d10_usable"])
+        shipped = shipped.drop_duplicates("cleaned_home_key").set_index("cleaned_home_key")
+        # an org missing from the frame has no shipped text: empty, and unusable below
+        rescore["combined_text"] = rescore["cleaned_home_key"].map(shipped["combined_text"]).fillna("")
+        rescore["usable"] = rescore["cleaned_home_key"].map(shipped["d10_usable"]).fillna(False).astype(bool)
+        rescore["tokens"] = rescore["combined_text"].map(mc.count_tokens)  # the rescore counted the pilot text
     rescore = rescore[rescore["usable"] | rescore["inhouse_usable"]].copy()
     cft = read_dataframe(CFT_URI, columns=["id", "Organization", "Description", "Description_990",
                                            "About LinkedIn", "Website Summary", "Summary",
@@ -244,6 +256,32 @@ class Store:
             self.rows[(row["chain"], row["org_id"])] = row
             with self.path.open("a") as fh:
                 fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+
+
+def seed_inhouse_chains(src: Path, dst: Path) -> None:
+    """Copy the in-house chains' results from ``src`` into ``dst``.
+
+    The in-house text and its rerun are the same whatever Firecrawl text is tested, so a rerun
+    against new Firecrawl text pays only for the firecrawl chain. The judge compares the two sides,
+    so its results are not copied. Rows already in ``dst`` are kept and only missing
+    ``(chain, org_id)`` rows are appended, so a run started without seeding can still be seeded.
+    """
+    for stage in ("ws", "sos", "rel", "adapt", "oe", "emb"):
+        source, target = src / f"{stage}.jsonl", dst / f"{stage}.jsonl"
+        if not source.exists():
+            continue
+        have = set()
+        if target.exists():
+            with target.open() as fh:
+                have = {(r["chain"], r["org_id"]) for r in map(json.loads, filter(str.strip, fh))}
+        with source.open() as fin, target.open("a") as fout:
+            for line in fin:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                # emb chains are "<kind>:<chain>", e.g. "ws:firecrawl"
+                if row["chain"].split(":")[-1] != "firecrawl" and (row["chain"], row["org_id"]) not in have:
+                    fout.write(line if line.endswith("\n") else line + "\n")
 
 
 def _retry(fn, attempts: int = 5):
@@ -629,7 +667,11 @@ def report(orgs, stores, out: Path, rescore_lineage: dict) -> str:
     lines = [f"## D3 paired LLM test (run {datetime.now(timezone.utc).date().isoformat()})", "",
              f"Firecrawl text: `{rescore_lineage.get('extractor')}`, CLEANER_VERSION "
              f"{rescore_lineage.get('cleaner_version')}, rescore at git {str(rescore_lineage.get('git_sha'))[:10]}. "
-             f"This run at git {git_sha()[:10]}. Orgs: "
+             f"This run at git {git_sha()[:10]}. "
+             + (f"In-house and noise-floor chains reused from `{rescore_lineage['inhouse_reused_from']}` "
+                f"(run at git {str(rescore_lineage.get('inhouse_reused_git_sha'))[:10]}). "
+                if rescore_lineage.get("inhouse_reused_from") else "")
+             + "Orgs: "
              + ", ".join(f"{k} {v}" for k, v in orgs["group"].value_counts().items()) + ".", "",
              "`vendor` compares the Firecrawl chain with the in-house chain; `noise` compares the in-house "
              "chain with a fresh rerun of it. `diff` is vendor minus noise with a 95% bootstrap interval. "
@@ -704,7 +746,9 @@ def _usage_table(out: Path) -> pd.DataFrame:
 def _lineage(rescore_lineage: dict) -> dict:
     return {"created_by": "vdl_tools.scrape_enrich.scraper.firecrawl.validation.paired_llm_test",
             "git_sha": git_sha(), "rescore": {k: rescore_lineage.get(k) for k in
-                                              ("git_sha", "cleaner_version", "extractor", "org_token_cap")},
+                                              ("git_sha", "cleaner_version", "extractor", "org_token_cap",
+                                               "frame_path", "frame_modified",
+                                               "inhouse_reused_from", "inhouse_reused_git_sha")},
             "models": {"summary": SUMMARY_MODEL, "relevance": CB_CD_MODEL_4OMINI, "one_earth": OE_MODEL,
                        "adaptation": ADAPT_MODEL_ID, "embedding": EMBED_MODEL, "judge": JUDGE_MODEL},
             "one_earth_taxonomy": OE_TAXONOMY.name, "cft_uri": CFT_URI}
@@ -716,17 +760,35 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=None, help="first N orgs in a fixed shuffled order")
     parser.add_argument("--stages", default=",".join(STAGES))
     parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--firecrawl-frame", type=Path, default=None,
+                        help="Firecrawl text from this frame instead of rescore_orgs.parquet (see load_orgs)")
+    parser.add_argument("--name", default="d3", help="results folder under --out-dir")
+    parser.add_argument("--reuse-from", default=None,
+                        help="results folder whose in-house chains are copied in, so only the firecrawl chain runs")
     args = parser.parse_args(argv)
     stages = [s for s in args.stages.split(",") if s]
     unknown = set(stages) - set(STAGES)
     if unknown:
         parser.error(f"unknown stages {sorted(unknown)}")
 
-    out = args.out_dir / "d3"
+    out = args.out_dir / args.name
     out.mkdir(parents=True, exist_ok=True)
+    if args.reuse_from:
+        seed_inhouse_chains(args.out_dir / args.reuse_from, out)
     from vdl_tools.shared_tools.parquet_cache import get_lineage
     rescore_lineage = get_lineage(args.out_dir / "rescore_orgs.parquet") or {}
-    orgs = load_orgs(args.out_dir, args.limit)
+    if args.firecrawl_frame is not None:
+        frame = args.firecrawl_frame.resolve()
+        rescore_lineage = {**(get_lineage(frame) or {}),
+                           "extractor": f"shipped text from {frame.name}",
+                           # a frame written without a lineage footer is still traceable by file
+                           "frame_path": str(frame),
+                           "frame_modified": datetime.fromtimestamp(frame.stat().st_mtime, timezone.utc).isoformat()}
+    if args.reuse_from:
+        reused = get_lineage(args.out_dir / args.reuse_from / "d3_measures.parquet") or {}
+        rescore_lineage = {**rescore_lineage, "inhouse_reused_from": str(args.out_dir / args.reuse_from),
+                           "inhouse_reused_git_sha": reused.get("git_sha")}
+    orgs = load_orgs(args.out_dir, args.limit, args.firecrawl_frame)
     logger.info("D3 over %s orgs: %s", len(orgs), orgs["group"].value_counts().to_dict())
     stores = {k: Store(out / f"{k}.jsonl") for k in ("ws", "sos", "rel", "adapt", "oe", "emb", "judge")}
     oau.CLIENT = oau.CLIENT._client.with_options(timeout=REQUEST_TIMEOUT)  # same retries, short timeout
