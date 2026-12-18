@@ -196,7 +196,8 @@ def load_orgs(out_dir: Path, limit: int | None, firecrawl_frame: Path | None = N
     if firecrawl_frame is not None:
         shipped = read_dataframe(firecrawl_frame, columns=["cleaned_home_key", "combined_text", "d10_usable"])
         shipped = shipped.drop_duplicates("cleaned_home_key").set_index("cleaned_home_key")
-        rescore["combined_text"] = rescore["cleaned_home_key"].map(shipped["combined_text"])
+        # an org missing from the frame has no shipped text: empty, and unusable below
+        rescore["combined_text"] = rescore["cleaned_home_key"].map(shipped["combined_text"]).fillna("")
         rescore["usable"] = rescore["cleaned_home_key"].map(shipped["d10_usable"]).fillna(False).astype(bool)
         rescore["tokens"] = rescore["combined_text"].map(mc.count_tokens)  # the rescore counted the pilot text
     rescore = rescore[rescore["usable"] | rescore["inhouse_usable"]].copy()
@@ -258,21 +259,29 @@ class Store:
 
 
 def seed_inhouse_chains(src: Path, dst: Path) -> None:
-    """Copy the in-house chains' results from ``src`` to ``dst``, once.
+    """Copy the in-house chains' results from ``src`` into ``dst``.
 
     The in-house text and its rerun are the same whatever Firecrawl text is tested, so a rerun
     against new Firecrawl text pays only for the firecrawl chain. The judge compares the two sides,
-    so its results are not copied. A stage file already in ``dst`` is left alone (resume).
+    so its results are not copied. Rows already in ``dst`` are kept and only missing
+    ``(chain, org_id)`` rows are appended, so a run started without seeding can still be seeded.
     """
     for stage in ("ws", "sos", "rel", "adapt", "oe", "emb"):
-        target = dst / f"{stage}.jsonl"
-        if target.exists() or not (src / f"{stage}.jsonl").exists():
+        source, target = src / f"{stage}.jsonl", dst / f"{stage}.jsonl"
+        if not source.exists():
             continue
-        with (src / f"{stage}.jsonl").open() as fin, target.open("w") as fout:
+        have = set()
+        if target.exists():
+            with target.open() as fh:
+                have = {(r["chain"], r["org_id"]) for r in map(json.loads, filter(str.strip, fh))}
+        with source.open() as fin, target.open("a") as fout:
             for line in fin:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
                 # emb chains are "<kind>:<chain>", e.g. "ws:firecrawl"
-                if line.strip() and json.loads(line)["chain"].split(":")[-1] != "firecrawl":
-                    fout.write(line)
+                if row["chain"].split(":")[-1] != "firecrawl" and (row["chain"], row["org_id"]) not in have:
+                    fout.write(line if line.endswith("\n") else line + "\n")
 
 
 def _retry(fn, attempts: int = 5):
@@ -658,7 +667,11 @@ def report(orgs, stores, out: Path, rescore_lineage: dict) -> str:
     lines = [f"## D3 paired LLM test (run {datetime.now(timezone.utc).date().isoformat()})", "",
              f"Firecrawl text: `{rescore_lineage.get('extractor')}`, CLEANER_VERSION "
              f"{rescore_lineage.get('cleaner_version')}, rescore at git {str(rescore_lineage.get('git_sha'))[:10]}. "
-             f"This run at git {git_sha()[:10]}. Orgs: "
+             f"This run at git {git_sha()[:10]}. "
+             + (f"In-house and noise-floor chains reused from `{rescore_lineage['inhouse_reused_from']}` "
+                f"(run at git {str(rescore_lineage.get('inhouse_reused_git_sha'))[:10]}). "
+                if rescore_lineage.get("inhouse_reused_from") else "")
+             + "Orgs: "
              + ", ".join(f"{k} {v}" for k, v in orgs["group"].value_counts().items()) + ".", "",
              "`vendor` compares the Firecrawl chain with the in-house chain; `noise` compares the in-house "
              "chain with a fresh rerun of it. `diff` is vendor minus noise with a 95% bootstrap interval. "
@@ -733,7 +746,9 @@ def _usage_table(out: Path) -> pd.DataFrame:
 def _lineage(rescore_lineage: dict) -> dict:
     return {"created_by": "vdl_tools.scrape_enrich.scraper.firecrawl.validation.paired_llm_test",
             "git_sha": git_sha(), "rescore": {k: rescore_lineage.get(k) for k in
-                                              ("git_sha", "cleaner_version", "extractor", "org_token_cap")},
+                                              ("git_sha", "cleaner_version", "extractor", "org_token_cap",
+                                               "frame_path", "frame_modified",
+                                               "inhouse_reused_from", "inhouse_reused_git_sha")},
             "models": {"summary": SUMMARY_MODEL, "relevance": CB_CD_MODEL_4OMINI, "one_earth": OE_MODEL,
                        "adaptation": ADAPT_MODEL_ID, "embedding": EMBED_MODEL, "judge": JUDGE_MODEL},
             "one_earth_taxonomy": OE_TAXONOMY.name, "cft_uri": CFT_URI}
@@ -763,8 +778,16 @@ def main(argv=None):
     from vdl_tools.shared_tools.parquet_cache import get_lineage
     rescore_lineage = get_lineage(args.out_dir / "rescore_orgs.parquet") or {}
     if args.firecrawl_frame is not None:
-        rescore_lineage = {**(get_lineage(args.firecrawl_frame) or {}),
-                           "extractor": f"shipped text from {args.firecrawl_frame.name}"}
+        frame = args.firecrawl_frame.resolve()
+        rescore_lineage = {**(get_lineage(frame) or {}),
+                           "extractor": f"shipped text from {frame.name}",
+                           # a frame written without a lineage footer is still traceable by file
+                           "frame_path": str(frame),
+                           "frame_modified": datetime.fromtimestamp(frame.stat().st_mtime, timezone.utc).isoformat()}
+    if args.reuse_from:
+        reused = get_lineage(args.out_dir / args.reuse_from / "d3_measures.parquet") or {}
+        rescore_lineage = {**rescore_lineage, "inhouse_reused_from": str(args.out_dir / args.reuse_from),
+                           "inhouse_reused_git_sha": reused.get("git_sha")}
     orgs = load_orgs(args.out_dir, args.limit, args.firecrawl_frame)
     logger.info("D3 over %s orgs: %s", len(orgs), orgs["group"].value_counts().to_dict())
     stores = {k: Store(out / f"{k}.jsonl") for k in ("ws", "sos", "rel", "adapt", "oe", "emb", "judge")}

@@ -66,3 +66,19 @@ def test_seed_inhouse_chains_copies_only_the_in_house_rows(tmp_path):
     assert [json.loads(x)["chain"] for x in (dst / "ws.jsonl").read_text().splitlines()] == ["inhouse", "inhouse_rerun"]
     assert [json.loads(x)["chain"] for x in (dst / "emb.jsonl").read_text().splitlines()] == ["ws:inhouse"]
     assert not (dst / "judge.jsonl").exists()
+
+
+def test_seeding_fills_in_a_run_started_without_it(tmp_path):
+    src, dst = tmp_path / "d3", tmp_path / "rerun"
+    src.mkdir()
+    dst.mkdir()
+    (src / "ws.jsonl").write_text(json.dumps({"chain": "inhouse", "org_id": "a"}) + "\n"
+                                  + json.dumps({"chain": "inhouse", "org_id": "b"}) + "\n")
+    (dst / "ws.jsonl").write_text(json.dumps({"chain": "firecrawl", "org_id": "a"}) + "\n"
+                                  + json.dumps({"chain": "inhouse", "org_id": "b", "kept": True}) + "\n")
+
+    d3.seed_inhouse_chains(src, dst)
+
+    rows = [json.loads(x) for x in (dst / "ws.jsonl").read_text().splitlines()]
+    assert [(r["chain"], r["org_id"]) for r in rows] == [("firecrawl", "a"), ("inhouse", "b"), ("inhouse", "a")]
+    assert rows[1].get("kept")
