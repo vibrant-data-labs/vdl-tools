@@ -741,8 +741,8 @@ class FirecrawlClient:
         """What a run over ``urls`` would fetch and cost, without fetching.
 
         Counts the cache misses, the credits they would bill at
-        ``credits_per_miss`` each (1 for a home page alone; the pilot measured
-        4.7 per org with its subpages), whether that fits the ceiling, and the
+        ``credits_per_miss`` each (1 for a home page alone; 6.4 per org with its
+        subpages, ``CREDITS_PER_ORG``), whether that fits the ceiling, and the
         balance, read once with ``GET /team/credit-usage`` (no credits).
         ``is_cached`` is a predicate on the normalized URL, or a collection of
         cached URLs (matched with and without a trailing slash); None means
@@ -824,7 +824,7 @@ def main(argv=None) -> int:
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--credit-ceiling", type=float, default=None)
     parser.add_argument("--credits-per-miss", type=float, default=CREDITS_PER_PAGE,
-                        help="1 for home pages alone; 4.7 is the pilot's per-org figure with subpages")
+                        help="1 for home pages alone; 6.4 per org with subpages (CREDITS_PER_ORG)")
     parser.add_argument("--assume-uncached", action="store_true",
                         help="skip the cache lookup and count every URL as a miss")
     args = parser.parse_args(argv)
