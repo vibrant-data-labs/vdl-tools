@@ -441,8 +441,12 @@ def _v2_rows(rows, strata_by_url=None) -> pd.DataFrame:
     ])
 
 
-def load_pages_from_db(limit: int, min_pages: int) -> pd.DataFrame:
-    """Orgs whose stored text came from at least ``min_pages`` pages, with that text."""
+def load_pages_from_db(limit: int, min_pages: int, seed: int = 0) -> pd.DataFrame:
+    """``limit`` orgs whose stored text came from at least ``min_pages`` pages, with that text.
+
+    Picked in a seeded pseudo-random order (as in ``load_pages_stratified``), not
+    alphabetically, which would favour domains starting with digits or "a".
+    """
     from sqlalchemy import text
     from vdl_tools.shared_tools.database_cache.database_utils import get_session
 
@@ -450,8 +454,8 @@ def load_pages_from_db(limit: int, min_pages: int) -> pd.DataFrame:
         rows = session.execute(text(f"""
             WITH v2 AS ({_V2_SUMMARIZABLE})
             SELECT home_url, combined_text, n_pages FROM v2
-            WHERE n_pages >= :min_pages ORDER BY home_url LIMIT :n
-        """), {"min_pages": min_pages, "n": limit}).all()
+            WHERE n_pages >= :min_pages ORDER BY md5(home_url || :seed) LIMIT :n
+        """), {"min_pages": min_pages, "n": limit, "seed": str(seed)}).all()
     if not rows:
         raise SystemExit(
             f"No orgs found with >= {min_pages} scraped pages. "
@@ -631,8 +635,11 @@ def load_pages_for_sources(sources) -> pd.DataFrame:
     """Fetch pages for an explicit list of orgs, for --rejudge.
 
     Re-deriving the source rather than storing it keeps 40K-token blobs out of
-    the results CSV. Packing is deterministic, so the same orgs reproduce the
-    same input the judge saw originally -- verified against saved full_tokens.
+    the results CSV. The source is each org's stored combined text, so it matches
+    what the judge saw only while that text is unchanged: ``load_for_rejudge``
+    checks every org against the saved ``full_tokens`` and drops those that differ.
+    Runs saved before the benchmark read the v2 tables (2026-12) differ for
+    every org.
     """
     from sqlalchemy import text
     from vdl_tools.shared_tools.database_cache.database_utils import get_session
@@ -670,7 +677,7 @@ STALE_JUDGE_COLUMNS = [
 
 def load_for_rejudge(
     path: str, max_input_tokens: int, limit: int = None, seed: int = 0,
-    keep_models: list[str] = None,
+    keep_models: list[str] = None, allow_source_drift: bool = False,
 ) -> tuple[pd.DataFrame, list[dict], list[str]]:
     """Reload summaries from a previous run so only the judging is redone.
 
@@ -742,12 +749,28 @@ def load_for_rejudge(
             i["source"] for i in inputs
             if i["source"] in saved and abs(i["full_tokens"] - saved[i["source"]]) > 1
         ]
-        if drifted:
+        if drifted and allow_source_drift:
             logger.warning(
                 "Source text changed since the saved run for %d org(s), e.g. %s. "
-                "Those comparisons judge old summaries against new source.",
+                "Kept (--allow-source-drift): those comparisons judge old summaries against new source.",
                 len(drifted), drifted[:3],
             )
+        elif drifted:
+            if len(drifted) == len(inputs):
+                raise SystemExit(
+                    f"Source text changed for all {len(drifted)} org(s) since {path} was saved "
+                    "(runs saved before the benchmark read web_pages_parsed_v2 always do). "
+                    "Judging them would score old summaries against new text: generate fresh "
+                    "summaries, or pass --allow-source-drift to judge them anyway."
+                )
+            logger.warning(
+                "Source text changed since the saved run for %d org(s), e.g. %s: dropped, "
+                "so old summaries are not judged against new text (--allow-source-drift keeps them).",
+                len(drifted), drifted[:3],
+            )
+            gone = set(drifted)
+            inputs = [i for i in inputs if i["source"] not in gone]
+            summaries = summaries[~summaries["source"].isin(gone)]
 
     models = sorted(summaries["model"].dropna().unique())
     print(f"\nrejudging {len(summaries)} saved summaries: {len(inputs)} orgs x {len(models)} models")
@@ -1376,7 +1399,8 @@ def run_rejudge(args):
     rubric revisions and any change in verdict is attributable to the rubric.
     """
     summaries, inputs, models = load_for_rejudge(
-        args.rejudge, args.max_input_tokens, args.limit_rejudge, args.seed, args.models
+        args.rejudge, args.max_input_tokens, args.limit_rejudge, args.seed, args.models,
+        allow_source_drift=args.allow_source_drift,
     )
 
     baseline = next((m for m, c in MODELS.items() if c.get("baseline")), None)
@@ -1418,7 +1442,7 @@ def run(args):
     elif args.stratify:
         pages_df = load_pages_stratified(args.limit, args.min_pages, args.seed)
     else:
-        pages_df = load_pages_from_db(args.limit, args.min_pages)
+        pages_df = load_pages_from_db(args.limit, args.min_pages, args.seed)
 
     inputs = build_inputs(pages_df, args.max_input_tokens)
     if not inputs:
@@ -1485,6 +1509,11 @@ def main():
         help="re-judge summaries saved by a previous run (path to its benchmark_results.csv) "
              "instead of generating new ones. Holds the summaries fixed so a rubric change is "
              "the only thing that varies; costs judge tokens only",
+    )
+    parser.add_argument(
+        "--allow-source-drift", action="store_true",
+        help="with --rejudge, also judge orgs whose source text changed since the run was saved "
+             "(dropped by default: old summaries would be judged against new text)",
     )
     parser.add_argument(
         "--limit-rejudge", type=int, metavar="N",

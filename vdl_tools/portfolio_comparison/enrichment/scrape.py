@@ -67,26 +67,50 @@ def firecrawl_scraper(credit_ceiling: float, **kwargs):
 
     ``scrape_websites_firecrawl`` with ``credit_ceiling`` (required, > 0; take it from a free
     ``dry_run``) and any of its other arguments in ``kwargs``. The texts it returns are the ones
-    stored in ``web_pages_parsed_v2``, which the summarizer reads too. ``force=True`` (the
-    self-heal retry) re-fetches the sites whose last attempt failed, instead of waiting out
-    ``retry_failed_after_days``; Firecrawl already skips TLS verification.
+    stored in ``web_pages_parsed_v2``, which the summarizer reads too, with Firecrawl's stored
+    verdict as ``stored_text_quality``. ``force=True`` (the self-heal retry) re-fetches the sites
+    whose last attempt failed, instead of waiting out ``retry_failed_after_days``; Firecrawl
+    already skips TLS verification.
+
+    The ceiling covers every call of the returned scraper together: the self-heal retry gets
+    only what the first pass left (read from ``scrape_runs``), and is skipped when nothing is.
 
         scrape_texts(acquired, results_dir, scraper=firecrawl_scraper(credit_ceiling=2_000))
     """
     if not credit_ceiling or credit_ceiling <= 0:
         raise ValueError("firecrawl_scraper needs a credit_ceiling > 0; take it from a dry_run")
 
+    started = []  # when the first call began, so later calls share its budget
+
     def scrape(urls: list[str], force: bool = False) -> pd.DataFrame:
-        from vdl_tools.scrape_enrich.scraper.firecrawl.pipeline import scrape_websites_firecrawl
+        from vdl_tools.scrape_enrich.scraper.firecrawl.pipeline import (
+            credits_used_since,
+            scrape_websites_firecrawl,
+            utcnow,
+        )
         from vdl_tools.scrape_enrich.url_keys import extract_website_name
 
+        empty = pd.DataFrame(columns=["cleaned_home_key", "combined_text", "num_errors"])
         if not urls:
-            return pd.DataFrame(columns=["cleaned_home_key", "combined_text", "num_errors"])
+            return empty
+        if started:
+            left = credit_ceiling - credits_used_since(started[0])
+            if left <= 0:
+                logger.warning("firecrawl: credit ceiling %s spent; %d URL(s) not retried",
+                               credit_ceiling, len(urls))
+                return empty
+        else:
+            started.append(utcnow())
+            left = credit_ceiling
         options = {**kwargs, **({"retry_failed_after_days": 0} if force else {})}
-        out = scrape_websites_firecrawl(urls, credit_ceiling=credit_ceiling, **options)
-        # scrape_texts looks texts up by the in-house key of each URL
-        return out.assign(cleaned_home_key=out["home_url"].map(extract_website_name))
+        out = scrape_websites_firecrawl(urls, credit_ceiling=left, **options)
+        # scrape_texts looks texts up by the in-house key of each URL, and takes the stored
+        # verdict only under this name, so no other scraper's column can stand in for it
+        return out.rename(columns={"text_quality": "stored_text_quality"}).assign(
+            cleaned_home_key=out["home_url"].map(extract_website_name)
+        )
 
+    scrape.retry_note = "re-fetching through Firecrawl (retry_failed_after_days=0)"
     return scrape
 
 
@@ -112,7 +136,8 @@ def scrape_texts(
     Self-heal (pilot lesson, 2026-08-07): the shared scrape cache carries
     permanent-skip failures from historical runs, so a 'dead' verdict is
     checked against reality — domains that answer a live GET get ONE forced
-    re-scrape (cache bypassed, TLS ignored) before the verdict stands.
+    re-scrape (in-house: cache bypassed, TLS ignored; Firecrawl: failed sites
+    re-fetched now) before the verdict stands.
     """
     from vdl_tools.scrape_enrich.scraper.scrape_websites import extract_website_name
 
@@ -134,7 +159,7 @@ def scrape_texts(
     def _ingest(frame):
         for _, s in frame.iterrows():
             n_err = s.get("num_errors")
-            stored = s.get("text_quality")  # Firecrawl stores its verdict; in-house rows have none
+            stored = s.get("stored_text_quality")  # only firecrawl_scraper returns it
             by_key[s["cleaned_home_key"]] = {
                 "text": s.get("combined_text"),
                 "num_errors": int(n_err) if pd.notna(n_err) else 0,
@@ -159,8 +184,8 @@ def scrape_texts(
         alive = [d for d in dead if liveness(d)]
         if alive:
             logger.info(
-                "scrape self-heal: %d dead-verdict domains answer a live GET — "
-                "forced retry (cache bypassed, TLS off)", len(alive),
+                "scrape self-heal: %d dead-verdict domains answer a live GET — %s", len(alive),
+                getattr(scraper, "retry_note", "forced retry (cache bypassed, TLS off)"),
             )
             _ingest(scraper([url_by_domain[d] for d in alive], force=True))
 
