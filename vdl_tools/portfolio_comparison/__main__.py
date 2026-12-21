@@ -27,6 +27,10 @@ def main():
     parser.add_argument(
         "--file", default=None, help="filled-in spreadsheet (import-customer)"
     )
+    parser.add_argument(
+        "--firecrawl-credit-ceiling", type=float, default=None,
+        help="enrich / enrich-scrape: scrape through Firecrawl (v2 tables) with this credit ceiling",
+    )
     setid = parser.add_argument_group("set-id", "record an out-of-process source id")
     setid.add_argument("--row", default=None, help="customer_row_id")
     setid.add_argument("--name", default=None, help="customer name (must match one row)")
@@ -108,7 +112,7 @@ def main():
     elif args.stage == "enrich":
         from vdl_tools.portfolio_comparison.enrichment.pipeline import run_enrich
 
-        out = run_enrich(root)
+        out = run_enrich(root, firecrawl_credit_ceiling=args.firecrawl_credit_ceiling)
         print(f"{out['text_for_taxonomy'].notna().sum()} of {len(out)} rows "
               "carry text_for_taxonomy; stages recorded in pipeline_state.json")
     elif args.stage == "enrich-acquire":
@@ -125,13 +129,13 @@ def main():
     elif args.stage == "enrich-scrape":
         from vdl_tools.portfolio_comparison.engagement_config import EngagementConfig
         from vdl_tools.portfolio_comparison.enrichment.acquire import ACQUIRED_BASENAME
-        from vdl_tools.portfolio_comparison.enrichment.scrape import scrape_texts
+        from vdl_tools.portfolio_comparison.enrichment.scrape import scraper_for, scrape_texts
         import pandas as pd
 
         config = EngagementConfig.from_yaml(root / "engagement.yaml")
         results_dir = config.results_dir()
         acquired = pd.read_parquet(results_dir / f"{ACQUIRED_BASENAME}.parquet")
-        scraped = scrape_texts(acquired, results_dir)
+        scraped = scrape_texts(acquired, results_dir, scraper=scraper_for(args.firecrawl_credit_ceiling))
         print(scraped["text_quality"].value_counts(dropna=False).to_string())
     elif args.stage == "enrich-summarize":
         from vdl_tools.portfolio_comparison.engagement_config import EngagementConfig

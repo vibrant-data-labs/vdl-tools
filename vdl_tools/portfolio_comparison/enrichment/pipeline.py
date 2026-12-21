@@ -27,6 +27,7 @@ from vdl_tools.portfolio_comparison.enrichment.acquire import (
 from vdl_tools.portfolio_comparison.enrichment.scrape import (
     SCRAPED_BASENAME,
     scrape_texts,
+    scraper_for,
 )
 from vdl_tools.portfolio_comparison.enrichment.summarize import (
     SUMMARIES_BASENAME,
@@ -46,7 +47,8 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
-def run_enrich(engagement_root: str | Path) -> pd.DataFrame:
+def run_enrich(engagement_root: str | Path, firecrawl_credit_ceiling: float | None = None) -> pd.DataFrame:
+    """Acquire, scrape and summarize; ``firecrawl_credit_ceiling`` scrapes through Firecrawl."""
     config = EngagementConfig.from_yaml(Path(engagement_root) / "engagement.yaml")
     results_dir = config.results_dir()
     state = PipelineState(config.root)
@@ -70,7 +72,7 @@ def run_enrich(engagement_root: str | Path) -> pd.DataFrame:
     )
 
     t0 = time.time()
-    scraped = scrape_texts(acquired, results_dir)
+    scraped = scrape_texts(acquired, results_dir, scraper=scraper_for(firecrawl_credit_ceiling))
     state.record_stage(
         "enrich_scrape",
         n_rows=len(scraped),

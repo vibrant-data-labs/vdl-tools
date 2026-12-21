@@ -138,3 +138,81 @@ def test_godaddy_for_sale_lander_is_parked(tmp_path):
     # The source site's "blocked" verdict ranks with parked, not past it.
     assert row["source_url_quality"] == "blocked"
     assert row["text_quality"] == "parked"
+
+
+def test_a_stored_firecrawl_verdict_is_used_not_reclassified(tmp_path):
+    # Real-looking text that Firecrawl's stored verdict called parked: the row is parked.
+    def scraper(urls, force=False):
+        return pd.DataFrame([{"cleaned_home_key": "woodgrove.example", "combined_text": LONG,
+                              "num_errors": 0, "stored_text_quality": "parked"}])
+
+    acquired = acquired_frame().iloc[[2]]
+    out = scrape_texts(acquired, tmp_path, scraper=scraper, self_heal=False).set_index("customer_row_id")
+    assert out.at["r3", "source_url_quality"] == "parked"
+
+
+def test_another_scrapers_text_quality_column_is_not_taken_as_a_verdict(tmp_path):
+    def scraper(urls, force=False):
+        return pd.DataFrame([{"cleaned_home_key": "woodgrove.example", "combined_text": LONG,
+                              "num_errors": 0, "text_quality": "parked"}])
+
+    acquired = acquired_frame().iloc[[2]]
+    out = scrape_texts(acquired, tmp_path, scraper=scraper, self_heal=False).set_index("customer_row_id")
+    assert out.at["r3", "source_url_quality"] == "ok"
+
+
+def fake_firecrawl(monkeypatch, used_since):
+    """Stand in for the Firecrawl pipeline: record each call, and report ``used_since`` credits spent."""
+    from vdl_tools.scrape_enrich.scraper.firecrawl import pipeline
+
+    calls = []
+
+    def fake(urls, **kwargs):
+        calls.append(kwargs)
+        return pd.DataFrame({"home_url": urls, "combined_text": [LONG] * len(urls),
+                             "num_errors": [0] * len(urls), "text_quality": ["ok"] * len(urls)})
+
+    monkeypatch.setattr(pipeline, "scrape_websites_firecrawl", fake)
+    monkeypatch.setattr(pipeline, "credits_used_since", lambda since: used_since)
+    return calls
+
+
+def test_firecrawl_scraper_keys_rows_and_retries_failures_when_forced(monkeypatch):
+    from vdl_tools.portfolio_comparison.enrichment import scrape as sc
+
+    calls = fake_firecrawl(monkeypatch, used_since=30)
+    scrape = sc.firecrawl_scraper(credit_ceiling=100)
+    out = scrape(["https://www.Contoso.space/"])
+    scrape(["https://contoso.space"], force=True)
+
+    assert out["cleaned_home_key"].tolist() == [sc_key("https://www.Contoso.space/")]
+    assert out["stored_text_quality"].tolist() == ["ok"]
+    # The retry gets only what the first pass left of the one ceiling.
+    assert calls == [{"credit_ceiling": 100}, {"credit_ceiling": 70, "retry_failed_after_days": 0}]
+    assert sc.scraper_for(None) is sc._default_scraper
+
+
+def test_firecrawl_retry_is_skipped_once_the_ceiling_is_spent(monkeypatch):
+    from vdl_tools.portfolio_comparison.enrichment import scrape as sc
+
+    calls = fake_firecrawl(monkeypatch, used_since=100)
+    scrape = sc.firecrawl_scraper(credit_ceiling=100)
+    scrape(["https://contoso.space"])
+    retried = scrape(["https://contoso.space"], force=True)
+
+    assert len(calls) == 1 and retried.empty
+
+
+def test_firecrawl_scraper_needs_a_ceiling():
+    import pytest
+
+    from vdl_tools.portfolio_comparison.enrichment.scrape import firecrawl_scraper
+
+    with pytest.raises(ValueError, match="credit_ceiling"):
+        firecrawl_scraper(credit_ceiling=0)
+
+
+def sc_key(url):
+    from vdl_tools.scrape_enrich.url_keys import extract_website_name
+
+    return extract_website_name(url)

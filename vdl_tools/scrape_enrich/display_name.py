@@ -27,8 +27,7 @@ the legal name is the complete name and the DBA is cleaned.
 
 ``pick_names`` is the routine around the model that orgs and funders share: which
 prompt each row gets, the other organizations on a shared website, which answers
-are not used, and naming those again from the filed name. ``site_texts`` looks up
-the scraped text to show the model.
+are not used, and naming those again from the filed name.
 
 ``gpt-oss-120b`` was chosen over ``qwen3.8-27b`` and ``mistral-small`` on 400
 Giving Tuesday orgs, 100 from each of four kinds (DBA, name joined from two lines,
@@ -52,9 +51,8 @@ from typing import Literal
 import pandas as pd
 from pydantic import BaseModel, ValidationError
 
-from vdl_tools.scrape_enrich.scraper.text_quality import classify_text_quality
-from vdl_tools.scrape_enrich.url_keys import extract_website_name, website_domain
-from vdl_tools.scrape_enrich.website_quality import combined_texts, final_domain
+from vdl_tools.scrape_enrich.url_keys import website_domain
+from vdl_tools.scrape_enrich.website_quality import final_domain
 from vdl_tools.shared_tools.openai.prompt_response_cache_sql import PromptResponseCacheSQL
 from vdl_tools.shared_tools.tools.logger import logger
 
@@ -412,37 +410,6 @@ def name_words(name):
         Its lowercase words, without ``GENERIC_WORDS``.
     """
     return set(re.findall(r"[a-z0-9]+", str(name).lower())) - GENERIC_WORDS
-
-
-def site_texts(websites, session):
-    """The scraped text of each website, where the scrape cache has a usable one.
-
-    Usable means ``classify_text_quality`` calls it ``ok`` (not parked, blocked, garbled or thin).
-    The cache key can be written with or without ``www.`` and in either case, so both forms are tried.
-
-    Parameters
-    ----------
-    websites : iterable of str
-        URLs or ``extracted_website_key`` values.
-    session : sqlalchemy.orm.Session
-        Session on the database that holds the scrape cache.
-
-    Returns
-    -------
-    dict
-        website -> its scraped text, only for the websites that have a usable one.
-    """
-    keys = {w: extract_website_name(w) for w in websites if isinstance(w, str) and w}
-    variants = {w: list(dict.fromkeys([k, k.lower().removeprefix("www.")])) for w, k in keys.items() if k}
-    found = combined_texts({k for ks in variants.values() for k in ks}, session)
-    out = {}
-    for website, ks in variants.items():
-        for k in ks:
-            text, errors = found.get(k, ("", 0))
-            if text and classify_text_quality(text, errors) == "ok":
-                out[website] = text
-                break
-    return out
 
 
 def site_siblings(names, sites):
