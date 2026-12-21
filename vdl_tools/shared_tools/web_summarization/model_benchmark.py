@@ -11,8 +11,11 @@ behavior -- the point is to pick a model before building any routing.
 
 How grading works
 -----------------
-The workload is input-bound: ``make_group_text`` packs scraped pages until it
-fills the context window, then asks for a 100-500 token summary. Cost is driven
+The workload is input-bound: each org's stored combined text (the Firecrawl
+pipeline's ``web_pages_parsed_v2.combined_text`` with an ok or thin verdict,
+as the summarizer reads it) fills most of the context window, then the prompt
+asks for a 100-500 token summary. ``--csv`` pages are packed with
+``make_group_text`` instead. Cost is driven
 by input tokens, and the quality risk is *constraint adherence* rather than
 reasoning.
 
@@ -419,47 +422,46 @@ def get_judge_client() -> OpenAI:
     return OpenAI(api_key=key, max_retries=2)
 
 
-def load_pages_from_db(limit: int, min_pages: int) -> pd.DataFrame:
-    """Pull scraped pages for orgs that have enough content to be worth summarizing."""
-    from sqlalchemy import select, func
+# Orgs whose stored text the summarizer reads: the Firecrawl pipeline's combined text with an
+# ok or thin verdict, from web_pages_parsed_v2. One row per org; source_keys lists its pages.
+_V2_SUMMARIZABLE = """
+    SELECT home_url, combined_text, json_array_length(source_keys::json) AS n_pages
+    FROM web_pages_parsed_v2
+    WHERE combined_text IS NOT NULL AND combined_text <> ''
+      AND text_quality IN ('ok', 'thin')
+"""
+
+
+def _v2_rows(rows, strata_by_url=None) -> pd.DataFrame:
+    """One row per org: its combined text, as the summarizer gets it (``type`` "combined")."""
+    return pd.DataFrame([
+        {"source": r[0], "subpath": "/", "text": r[1], "type": "combined", "n_pages": r[2],
+         **({"stratum": strata_by_url.get(r[0], "?")} if strata_by_url is not None else {})}
+        for r in rows if r[1]
+    ])
+
+
+def load_pages_from_db(limit: int, min_pages: int, seed: int = 0) -> pd.DataFrame:
+    """``limit`` orgs whose stored text came from at least ``min_pages`` pages, with that text.
+
+    Picked in a seeded pseudo-random order (as in ``load_pages_stratified``), not
+    alphabetically, which would favour domains starting with digits or "a".
+    """
+    from sqlalchemy import text
     from vdl_tools.shared_tools.database_cache.database_utils import get_session
-    from vdl_tools.shared_tools.database_cache.database_models.web_scraping import (
-        WebPagesScraped,
-    )
 
     with get_session() as session:
-        # Pick orgs first, then fetch all their pages -- summarization is
-        # per-org, so a partial page set would misrepresent the input size.
-        org_q = (
-            select(WebPagesScraped.home_url)
-            .where(WebPagesScraped.parsed_html.isnot(None))
-            .group_by(WebPagesScraped.home_url)
-            .having(func.count(WebPagesScraped.cleaned_key) >= min_pages)
-            .limit(limit)
+        rows = session.execute(text(f"""
+            WITH v2 AS ({_V2_SUMMARIZABLE})
+            SELECT home_url, combined_text, n_pages FROM v2
+            WHERE n_pages >= :min_pages ORDER BY md5(home_url || :seed) LIMIT :n
+        """), {"min_pages": min_pages, "n": limit, "seed": str(seed)}).all()
+    if not rows:
+        raise SystemExit(
+            f"No orgs found with >= {min_pages} scraped pages. "
+            "Try --min-pages 1, or use --csv."
         )
-        orgs = [r[0] for r in session.execute(org_q).all()]
-        if not orgs:
-            raise SystemExit(
-                f"No orgs found with >= {min_pages} scraped pages. "
-                "Try --min-pages 1, or use --csv."
-            )
-
-        rows = session.execute(
-            select(
-                WebPagesScraped.home_url,
-                WebPagesScraped.subpath,
-                WebPagesScraped.parsed_html,
-                WebPagesScraped.page_type,
-            ).where(WebPagesScraped.home_url.in_(orgs))
-        ).all()
-
-    return pd.DataFrame(
-        [
-            {"source": r[0], "subpath": r[1], "text": r[2], "type": r[3]}
-            for r in rows
-            if r[2]
-        ]
-    )
+    return _v2_rows(rows)
 
 
 # Hostname normalization, mirroring extract_website_name: drop scheme, drop www,
@@ -562,8 +564,8 @@ def load_pages_stratified(limit: int, min_pages: int, seed: int) -> pd.DataFrame
                     WITH known AS ({union}),
                     scraped AS (
                         SELECT {_norm_sql('home_url')} AS k, MIN(home_url) AS home_url
-                        FROM web_pages_scraped WHERE parsed_html IS NOT NULL
-                        GROUP BY 1 HAVING COUNT(*) >= :min_pages
+                        FROM ({_V2_SUMMARIZABLE}) v2 WHERE n_pages >= :min_pages
+                        GROUP BY 1
                     )
                     SELECT s.home_url FROM scraped s
                     WHERE NOT EXISTS (SELECT 1 FROM known WHERE known.k = s.k)
@@ -577,10 +579,9 @@ def load_pages_stratified(limit: int, min_pages: int, seed: int) -> pd.DataFrame
 
             rows = session.execute(text(f"""
                 WITH scraped AS (
-                    SELECT {_norm_sql('home_url')} AS k, MIN(home_url) AS home_url,
-                           COUNT(*) AS n_pages
-                    FROM web_pages_scraped WHERE parsed_html IS NOT NULL
-                    GROUP BY 1 HAVING COUNT(*) >= :min_pages
+                    SELECT {_norm_sql('home_url')} AS k, MIN(home_url) AS home_url
+                    FROM ({_V2_SUMMARIZABLE}) v2 WHERE n_pages >= :min_pages
+                    GROUP BY 1
                 )
                 SELECT s.home_url
                 FROM "{schema}".organization o
@@ -622,38 +623,33 @@ def load_pages_stratified(limit: int, min_pages: int, seed: int) -> pd.DataFrame
             print(f"  holding out {len(contaminated)} org(s) used in the judge's examples")
         # = ANY(:urls) takes a plain list; an IN clause would need expanding
         # bindparams for the same result.
-        page_rows = session.execute(text("""
-            SELECT home_url, subpath, parsed_html, page_type
-            FROM web_pages_scraped
-            WHERE home_url = ANY(:urls) AND parsed_html IS NOT NULL
+        page_rows = session.execute(text(f"""
+            SELECT home_url, combined_text, n_pages FROM ({_V2_SUMMARIZABLE}) v2
+            WHERE home_url = ANY(:urls)
         """), {"urls": list(strata_by_url)}).all()
 
-    return pd.DataFrame([
-        {"source": r[0], "subpath": r[1], "text": r[2], "type": r[3],
-         "stratum": strata_by_url.get(r[0], "?")}
-        for r in page_rows if r[2]
-    ])
+    return _v2_rows(page_rows, strata_by_url)
 
 
 def load_pages_for_sources(sources) -> pd.DataFrame:
     """Fetch pages for an explicit list of orgs, for --rejudge.
 
     Re-deriving the source rather than storing it keeps 40K-token blobs out of
-    the results CSV. Packing is deterministic, so the same orgs reproduce the
-    same input the judge saw originally -- verified against saved full_tokens.
+    the results CSV. The source is each org's stored combined text, so it matches
+    what the judge saw only while that text is unchanged: ``load_for_rejudge``
+    checks every org against the saved ``full_tokens`` and drops those that differ.
+    Runs saved before the benchmark read the v2 tables (2026-12) differ for
+    every org.
     """
     from sqlalchemy import text
     from vdl_tools.shared_tools.database_cache.database_utils import get_session
 
     with get_session() as session:
-        rows = session.execute(text("""
-            SELECT home_url, subpath, parsed_html, page_type
-            FROM web_pages_scraped
-            WHERE home_url = ANY(:urls) AND parsed_html IS NOT NULL
+        rows = session.execute(text(f"""
+            SELECT home_url, combined_text, n_pages FROM ({_V2_SUMMARIZABLE}) v2
+            WHERE home_url = ANY(:urls)
         """), {"urls": list(sources)}).all()
-    return pd.DataFrame(
-        [{"source": r[0], "subpath": r[1], "text": r[2], "type": r[3]} for r in rows if r[2]]
-    )
+    return _v2_rows(rows)
 
 
 # Orgs whose cases appear in JUDGE_PROMPT's worked examples. Rejudging these
@@ -681,7 +677,7 @@ STALE_JUDGE_COLUMNS = [
 
 def load_for_rejudge(
     path: str, max_input_tokens: int, limit: int = None, seed: int = 0,
-    keep_models: list[str] = None,
+    keep_models: list[str] = None, allow_source_drift: bool = False,
 ) -> tuple[pd.DataFrame, list[dict], list[str]]:
     """Reload summaries from a previous run so only the judging is redone.
 
@@ -753,12 +749,28 @@ def load_for_rejudge(
             i["source"] for i in inputs
             if i["source"] in saved and abs(i["full_tokens"] - saved[i["source"]]) > 1
         ]
-        if drifted:
+        if drifted and allow_source_drift:
             logger.warning(
                 "Source text changed since the saved run for %d org(s), e.g. %s. "
-                "Those comparisons judge old summaries against new source.",
+                "Kept (--allow-source-drift): those comparisons judge old summaries against new source.",
                 len(drifted), drifted[:3],
             )
+        elif drifted:
+            if len(drifted) == len(inputs):
+                raise SystemExit(
+                    f"Source text changed for all {len(drifted)} org(s) since {path} was saved "
+                    "(runs saved before the benchmark read web_pages_parsed_v2 always do). "
+                    "Judging them would score old summaries against new text: generate fresh "
+                    "summaries, or pass --allow-source-drift to judge them anyway."
+                )
+            logger.warning(
+                "Source text changed since the saved run for %d org(s), e.g. %s: dropped, "
+                "so old summaries are not judged against new text (--allow-source-drift keeps them).",
+                len(drifted), drifted[:3],
+            )
+            gone = set(drifted)
+            inputs = [i for i in inputs if i["source"] not in gone]
+            summaries = summaries[~summaries["source"].isin(gone)]
 
     models = sorted(summaries["model"].dropna().unique())
     print(f"\nrejudging {len(summaries)} saved summaries: {len(inputs)} orgs x {len(models)} models")
@@ -775,11 +787,15 @@ def build_inputs(pages_df: pd.DataFrame, max_input_tokens: int) -> list[dict]:
     from blowing past the smallest candidate's context window.
     """
     pages_df = pages_df.copy()
-    pages_df["text"] = pages_df["text"].apply(clean_scraped_text)
+    combined = pages_df["type"].eq("combined") if "type" in pages_df else pd.Series(False, index=pages_df.index)
+    # Stored combined text is already cleaned and packed by the Firecrawl text rules: it goes in as
+    # the summarizer gets it. Per-page rows (--csv) are cleaned and packed as before.
+    pages_df.loc[~combined, "text"] = pages_df.loc[~combined, "text"].apply(clean_scraped_text)
 
     inputs = []
     for source, group in pages_df.groupby("source"):
-        packed = make_group_text(GENERIC_ORG_WEBSITE_PROMPT_TEXT, group)
+        is_combined = group["type"].eq("combined").all() if "type" in group else False
+        packed = group["text"].iloc[0] if is_combined else make_group_text(GENERIC_ORG_WEBSITE_PROMPT_TEXT, group)
         if not packed:
             logger.warning("No usable text for %s, skipping", source)
             continue
@@ -789,7 +805,7 @@ def build_inputs(pages_df: pd.DataFrame, max_input_tokens: int) -> list[dict]:
             {
                 "source": source,
                 "text": truncate(packed, max_input_tokens),
-                "n_pages": len(group),
+                "n_pages": int(group["n_pages"].iloc[0]) if is_combined else len(group),
                 "full_tokens": full_tokens,
                 "truncated": full_tokens > max_input_tokens,
                 # Present only under --stratify; carried through to results so
@@ -1383,7 +1399,8 @@ def run_rejudge(args):
     rubric revisions and any change in verdict is attributable to the rubric.
     """
     summaries, inputs, models = load_for_rejudge(
-        args.rejudge, args.max_input_tokens, args.limit_rejudge, args.seed, args.models
+        args.rejudge, args.max_input_tokens, args.limit_rejudge, args.seed, args.models,
+        allow_source_drift=args.allow_source_drift,
     )
 
     baseline = next((m for m, c in MODELS.items() if c.get("baseline")), None)
@@ -1425,7 +1442,7 @@ def run(args):
     elif args.stratify:
         pages_df = load_pages_stratified(args.limit, args.min_pages, args.seed)
     else:
-        pages_df = load_pages_from_db(args.limit, args.min_pages)
+        pages_df = load_pages_from_db(args.limit, args.min_pages, args.seed)
 
     inputs = build_inputs(pages_df, args.max_input_tokens)
     if not inputs:
@@ -1492,6 +1509,11 @@ def main():
         help="re-judge summaries saved by a previous run (path to its benchmark_results.csv) "
              "instead of generating new ones. Holds the summaries fixed so a rubric change is "
              "the only thing that varies; costs judge tokens only",
+    )
+    parser.add_argument(
+        "--allow-source-drift", action="store_true",
+        help="with --rejudge, also judge orgs whose source text changed since the run was saved "
+             "(dropped by default: old summaries would be judged against new text)",
     )
     parser.add_argument(
         "--limit-rejudge", type=int, metavar="N",
