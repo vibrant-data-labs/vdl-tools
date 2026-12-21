@@ -82,6 +82,7 @@ def combine_cb_cd_li(
     linkedin_url_column='LinkedIn',
     original_website_column='Website_cb_cd',
     website_column='Website',
+    linkedin_website_column='Website LinkedIn',
     hq_address_column='hq_address',
 ):
     #####################################################################
@@ -101,6 +102,10 @@ def combine_cb_cd_li(
                }
 
     print("\nADDING LINKEDIN METADATA")
+
+    # Coresignal's LinkedIn `website` field: named as LinkedIn's so it can't be read as the org's
+    # source website. A new frame, so the caller's is left as it was.
+    df_li_orgs_scraped = df_li_orgs_scraped.rename(columns={'website': linkedin_website_column})
 
     # We can merge on this because when using Coresignal bulk we can't map the EXACT
     # original linkedin url to the retrieved linkedin url and so when there are differences
@@ -206,9 +211,16 @@ def combine_cb_cd_li(
     df_cb_cd_li['image_url'] = df_cb_cd_li['image'].fillna(df_cb_cd_li['logo'])
     df_cb_cd_li.drop(['image'], axis=1, inplace=True)
 
-    # fill missing  LI website with CB / CD website
-    df_cb_cd_li[website_column] = df_cb_cd_li['website'].fillna(df_cb_cd_li[original_website_column])
-    df_cb_cd_li.drop(['website'], axis=1, inplace=True)
+    # The org's link is its source URL, with LinkedIn's site only where that is blank: the same
+    # rule get_website_summaries uses. Pipelines that summarize websites (CFT, LFT) have already
+    # set `website_column` that way, and the website summary and extracted_website_key come from
+    # it, so it is only filled where blank, never replaced: replacing it with LinkedIn's site left
+    # the link and the summary on different sites. LinkedIn's site is kept as its own column.
+    if website_column not in df_cb_cd_li:
+        df_cb_cd_li[website_column] = df_cb_cd_li.get(original_website_column)
+    if linkedin_website_column in df_cb_cd_li:
+        blank = ~df_cb_cd_li[website_column].map(coerced_bool)
+        df_cb_cd_li.loc[blank, website_column] = df_cb_cd_li.loc[blank, linkedin_website_column]
 
     # # clean all tag columns of empty's and dupes
     # # TODO: remove this once we finalize all data to JSON and do it in prepare_crunchbase and prepare_candid

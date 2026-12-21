@@ -22,6 +22,9 @@ from vdl_tools.shared_tools.openai.prompt_response_cache_sql import DEFAULT_MODE
 # see text_quality.py's module docstring for why these are never summarized
 # rather than summarized-and-flagged.
 _SKIP_SUMMARIZING_VERDICTS = ("parked", "blocked", "not_found", "garbled", "dead", "empty")
+# A stored verdict (the Firecrawl pipeline's ``text_quality``) is summarized only when it is one
+# of these, the verdicts text_quality.py calls the org's own content.
+_SUMMARIZABLE_VERDICTS = ("ok", "thin")
 
 
 def is_summarizable(text, num_errors: int = 0) -> bool:
@@ -85,10 +88,23 @@ def summarize_scraped_df(
             if "num_errors" in scraped_df.columns else {}
         )
 
+    # The Firecrawl pipeline stores a verdict with each org's text (``text_quality``): read it
+    # rather than classify the text again, so the summarizer and the website gate agree.
+    stored_verdict = (
+        dict(zip(scraped_df["home_url"], scraped_df["text_quality"], strict=True))
+        if is_combined and "text_quality" in scraped_df.columns else {}
+    )
+
+    def summarizable(source, text):
+        verdict = stored_verdict.get(source)
+        if isinstance(verdict, str) and verdict:
+            return bool(text) and verdict in _SUMMARIZABLE_VERDICTS
+        return is_summarizable(text, num_errors_by_source.get(source, 0))
+
     n_before = len(given_ids_texts)
     given_ids_texts = [
         (source, text) for source, text in given_ids_texts
-        if is_summarizable(text, num_errors_by_source.get(source, 0))
+        if summarizable(source, text)
     ]
     n_skipped = n_before - len(given_ids_texts)
     if n_skipped:

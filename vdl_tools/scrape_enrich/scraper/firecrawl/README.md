@@ -91,11 +91,11 @@ Dry run, against today's `web_pages_scraped` and spending nothing (the balance i
 
 ```
 python -m vdl_tools.scrape_enrich.scraper.firecrawl.client --dry-run \
-    --urls .cache/vendor_pilot/sample_urls.parquet --limit 20 --credits-per-miss 4.7
+    --urls .cache/vendor_pilot/sample_urls.parquet --limit 20 --credits-per-miss 6.4
 ```
 
 It prints the cached, to-fetch and invalid counts, the estimated credits (1 per miss for a
-home page alone, 4.7 per org with its subpages in the pilot), the ceiling check and the
+home page alone, 4.7 to 6.4 per org with its subpages: 4.67 for CFT companies in the pilot, 6.4 for ed_tracker nonprofits in D11), the ceiling check and the
 balance. D7 replaces the cache lookup with the v2 tables, which also know a row's age.
 
 Tests run by path:
@@ -140,7 +140,7 @@ per org that is due
 | `num_errors` | Reset to 0 by a good fetch and a usable combine; unchanged by a vendor error; otherwise incremented. |
 | Home page not good | The org's existing text stays. `gone` sets `stale_reason = home_gone`; `unknown` changes only the attempt columns. |
 | Subpages | A picked page that is `gone` leaves the text, one that is `unknown` keeps its last good text in it, one no longer picked gets `superseded_at`. |
-| Credits | No run without a `credit_ceiling`. `dry_run=True` reports orgs due, estimated credits at 4.67 per org and the balance. A stop ends the run; an org cut off mid-way writes nothing and is due again. `scrape_runs.credits_used` comes from `client.stats`. |
+| Credits | No run without a `credit_ceiling`. `dry_run=True` reports orgs due, estimated credits at 6.4 per org (`CREDITS_PER_ORG`: the D11 nonprofit sites; CFT companies ran 4.67) and the balance. A stop ends the run; an org cut off mid-way writes nothing and is due again. `scrape_runs.credits_used` comes from `client.stats`. |
 
 Three choices the plan leaves open, made here:
 

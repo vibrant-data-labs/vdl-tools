@@ -161,5 +161,9 @@ def test_ordinary_for_sale_wording_is_not_parked():
         "The building at 12 Main St. is for sale, and the trust hopes to buy it. " + LONG,
         "Version 2.0 is for sale to member libraries. " + LONG,
         "Visit example.org. Local honey is for sale every Saturday. " + LONG,
+        # Real CFT pages that "is available for purchase" marked parked (VIB-236 pilot, Dec 2026).
+        "SPAN is available for purchase through your local distributor. " + LONG,
+        "The Almanor Basin water trail map is available for purchase. " + LONG,
+        "Today, a 27-acre hillside adjacent to Mt. Storm Park is available for purchase. " + LONG,
     ):
         assert classify_text_quality(text) == "ok", text[:40]
