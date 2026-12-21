@@ -81,6 +81,25 @@ vocabulary doesn't know — heed that warning, don't suppress it.
   if `for_profit_label` matches nothing in the column.
 - `raised_from_venture_rounds` → **broader** (also counts private equity and
   post-IPO) and is used only to infer org type.
+- **The mapping pool's for-profit test reads a different org-type column.**
+  `climate_landscape.mapping_dataset.filter_entities` (the shared pool every mapping uses)
+  tests Crunchbase's raw `'Org Type'`, while the venture flag and the tracker read the
+  enrichment's `'OrgType Prediction'`. October 2026 pull: 70 orgs are For Profit in the
+  first and Non Profit in the second, so the pool drops them (inactive or not venture
+  backed) though the tracker shows them as non-profits; 5 with `'Org Type'` = 'No Data'
+  stay in though the classifier calls them for-profits. Eric (2026-12-20): the filter
+  should read `'OrgType Prediction'`. TODO(skill-audit): change it after the
+  `eric/activity-extraction-v2` branch merges (pool would become 16,933, +70 / -5), then
+  remove this note.
+- **The grant-only rule makes misclassified public bodies "venture-backed".** A for-profit
+  funded only by grants counts as venture-backed, and "OrgType Prediction" often calls
+  grant-funded public bodies and non-profits For Profit when Crunchbase has no type (11 of 18
+  such cases read by hand, 2026-12-20). October 2026: 862 US grant-only "venture-backed"
+  orgs ($12.9B); about 1 in 5 of a random 30 aren't companies, and by funding most of the
+  largest aren't (Climate United $7.0B, hydrogen hubs, NJ Transit, electric co-ops). Don't
+  read `venture_backed` as "has venture investors" without excluding
+  `venture_backed_reason == 'grant-only + for-profit'` or checking those rows. Details:
+  oneearth jev/solutions/DECISIONS.md, "The org-type classifier, checked by hand".
 
 ### 5. LLM calls route through a DB-backed prompt/response cache
 Scraping, summarization, relevance models, and taxonomy mapping all cache in SQL
@@ -88,6 +107,17 @@ keyed on (text, prompt, model). Re-running with unchanged inputs issues **no API
 calls** — so full pipeline re-runs are cheap replays. Corollary: **changing how the
 input text is derived invalidates the cache** for every row; keep text-derivation
 formulas identical when refactoring (e.g. `choose_longer_text` for taxonomy mapping).
+
+**A failed call is cached as a failure and is not retried on re-runs** (found
+2026-12-17 in the One Earth checker run, when the gateway credit ran out). Each
+failure is stored as an error row (`num_errors`). `bulk_get_cache_or_run` re-requests
+an item only while its error count is below `max_errors`, and the default is 1. So
+after one failure, a re-run skips the item, and it is simply missing from the result
+dict, with no exception raised. The One Earth restart made only 201 of 7,558 missing
+calls for this reason. Before re-running after an outage (rate limit, credit, network),
+pass a higher `max_errors` or retry in the caller, then check that every input id
+came back. A database timeout during a save is different: those calls stored no row,
+so they are re-requested.
 
 Activity extraction is a sharp case (2026-12-12). Any edit to an extraction prompt's
 text or schema re-extracts every organization, and the new activity wording no longer
@@ -97,7 +127,7 @@ hash). Likewise, the fields written into the Jev text (`STATE_FIELDS` in
 `taxonomy_mapping/activity_jev/activities.py`; drawdown and oneearth keep their own
 copies) are part of every `cache_id`. Adding, removing or relabelling one re-scores
 every activity. v2 extractions use `STATE_FIELDS_V2` (`subject` in place of `sector`,
-plus `who_it_serves`).
+plus `who_it_serves` and `geography`, last, in that order).
 
 v2's `subject` is not a stable exact string, and `specificity` flips on borderline rows
 (2026-12-12, two v2 runs on the 153-organization seed-42 cohort, frozen inputs, 430

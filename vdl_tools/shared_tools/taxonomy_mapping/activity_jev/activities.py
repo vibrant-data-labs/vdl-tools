@@ -39,9 +39,10 @@ STATE_FIELDS = {
 
 # For activities extracted with GENERAL_EXTRACTION_PROMPT_V2: `subject` (what the work is
 # about, 1-3 words) takes the place of `sector`, which v2 no longer writes, and
-# `who_it_serves` is added. `specificity` is metadata for reports and is kept out of the
-# scored text. Changing these fields changes every cache_id, so all activities are
-# scored again.
+# `who_it_serves` and `geography` are added (what, why, how, who, where), since the "where"
+# matters for many taxonomy entries (Eric, 2026-12-13). `specificity` is metadata for
+# reports and is kept out of the scored text. Changing these fields changes every
+# cache_id, so all activities are scored again.
 STATE_FIELDS_V2 = {
     "activity": "Activity",
     "what_happens": "What happens",
@@ -50,6 +51,7 @@ STATE_FIELDS_V2 = {
     "methods": "Methods",
     "who_carries_it_out": "Who carries it out",
     "who_it_serves": "Who it serves",
+    "geography": "Geography",
 }
 
 

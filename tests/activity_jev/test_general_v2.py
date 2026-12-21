@@ -85,6 +85,7 @@ def test_v2_extraction_feeds_subject_into_the_jev_text(use_extraction, organizat
     state = build_activity_subjects(acts, state_fields=STATE_FIELDS_V2).state.iloc[0]
     assert "Subject: battery storage" in state
     assert "Who it serves: utilities" in state
+    assert state.endswith("Geography: not stated")
     assert "Specificity" not in state
 
 
