@@ -129,7 +129,7 @@ Notes on the diagram:
   below the band, or every parent) costs more, but a deep match then brings back a parent that
   Jev or the checker missed, which can raise the parents' recall. When the deep level is the
   target level, the band and the checker also have to cover that level. Which strategy is
-  worth it is an open question (see the gaps below).
+  worth it is an open question: VIB-303.
 - **Choose the rule** is free on stored scores, but trying the checker on every pair the
   labeller read is a small paid step.
 - **Children in a parent's question is an explicit choice in every run** (VIB-305). Each
@@ -142,7 +142,7 @@ Notes on the diagram:
 - **Assess in an update run.** The method has not changed, so the test-sample precision and
   recall are the same as the last tuned run. What can change is coverage, depth and funding on
   all organizations, which the standard comparison shows. Whether an update run should also
-  label a small spot-check of the new organizations is an open decision (see below).
+  label a small spot-check of the new organizations is an open decision: VIB-304.
 
 ## Where each step's code comes from
 
@@ -188,28 +188,12 @@ Scrape-enrich pipeline issues moved to their own backlog (P-VIB-15). Some issue
 descriptions still use the old short names (S1 to S11, Q1, Q2); the project's description
 maps them to issue numbers.
 
-### Gaps found while planning (each is now handled)
+### Open questions (details in each issue)
 
-1. **Carry forward earlier labels** (VIB-302, phase C). Needed for every "improve" run. Method Part C
-   estimates a Drawdown taxonomy revision touches 9% of the working texts ($10.70 of $88.92),
-   but assumes untouched answers don't move when the taxonomy changes elsewhere. Test that
-   first.
-2. **When to use a deep pass, and under which parents** (VIB-303, phase C). Today's step 2 scores the
-   deepest level only under matched parents, which fits One Earth and Drawdown, whose
-   deepest levels are large and below the target level. For the shared engine, work out:
-   - when a deep pass pays at all. Compare the cost of scoring every pair at that level with
-     the cost of scoring under parents only. With only levels 0 to 2, or a small deepest level,
-     score everything in the full pass;
-   - how wide the parent set should be: matched only, matched plus parents just below the
-     band, or every parent. Measure how much each one raises the parents' recall (a deep match
-     brings its parent back) against its extra cost, on the labelled samples. Check what it
-     does to the parents' precision too;
-   - what changes when the deep level is the target level (the band and the checker must
-     cover it).
-3. **A run record with a pointer to the previous run** (VIB-290 and VIB-296, phase A). The
-   export's `run.json` and the run entry point's pinned method cover most of it; the pointer to "the previous run" is what lets Assess compare
-   automatically.
-4. **What Assess shows in an update run** (VIB-304, phase A). Test-sample numbers carry over unchanged;
-   should an update also label a small spot-check of new organizations, and how many?
-5. **Issue numbering.** The D, Q and S numbers repeated across projects (two D12s, two Q1s and
-   two Q2s). The prefixes were dropped from the merged project's titles on 2026-12-21.
+- **Carry earlier labels forward** in an improve run, after testing that untouched answers
+  stay the same: VIB-302 (phase C).
+- **When to use a deep pass, and under which parents:** VIB-303 (phase C).
+- **What a parent's children mean in its question,** asked again in every improve run:
+  VIB-305 (phase C).
+- **What the assessment shows in an update run:** VIB-304 (phase A).
+- **The run record and its pointer to the previous run:** VIB-290 and VIB-296 (phase A).
