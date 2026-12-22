@@ -15,26 +15,20 @@ import pandas as pd
 from givingtuesday_datamart.client import GtDatamartClient
 from vdl_tools.scrape_enrich.givingtuesday.name_lines import resolve_name_lines
 from vdl_tools.shared_tools.parquet_cache import write_dataframe
-from vdl_tools.shared_tools.tools.config_utils import get_configuration
+from vdl_tools.shared_tools.tools.config_utils import get_datamart_postgres_config
 from vdl_tools.shared_tools.tools.logger import logger
 
 
 def _make_default_client() -> GtDatamartClient:
-    """Build a GtDatamartClient from vdl-tools' postgres config.
+    """Build a GtDatamartClient from vdl-tools' datamart server config.
 
     The client itself does not depend on vdl-tools (so it is shippable as a
     standalone package); this adapter lives on the vdl-tools side and maps
-    ``get_configuration()`` to the client's component args. Database is
-    pinned to ``gt_datamart`` regardless of what the local config has set.
+    ``get_datamart_postgres_config()`` to the client's component args.
+    Database is pinned to ``gt_datamart`` regardless of what the local
+    config has set.
     """
-    pg = get_configuration()["postgres"]
-    return GtDatamartClient(
-        host=pg["host"],
-        port=pg["port"],
-        user=pg["user"],
-        password=pg["password"],
-        database="gt_datamart",
-    )
+    return GtDatamartClient(**get_datamart_postgres_config(), database="gt_datamart")
 
 
 # basic_fields column carrying 990 Part VIII line 1e (government grants).

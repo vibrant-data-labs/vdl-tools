@@ -51,3 +51,23 @@ def get_configuration(configpath: pl.Path = None) -> dict:
     config = configparser.ConfigParser()
     config.read(configpath)
     return config
+
+
+DATAMART_SECTION = "postgres_datamart"
+
+
+def get_datamart_postgres_config(config=None) -> dict:
+    """Connection settings for the datamart server (``gt_datamart``, ``research_funding``).
+
+    The optional ``[postgres_datamart]`` section is laid over ``[postgres]``, as the
+    GivingTuesday and research datamarts do in their own ``datamart_config``: a key it gives
+    overrides the same ``[postgres]`` key, and a key it leaves out or leaves empty is
+    inherited. Without the section the datamarts are on the ``[postgres]`` server, as they
+    always were. The database is the caller's to pin.
+    """
+    config = get_configuration() if config is None else config
+    own = config[DATAMART_SECTION] if DATAMART_SECTION in config else {}
+    settings = {key: config["postgres"][key] for key in ("host", "port", "user", "password")}
+    settings.update({key: value for key, value in own.items() if key in settings and str(value).strip()})
+    settings["port"] = int(settings["port"])
+    return settings

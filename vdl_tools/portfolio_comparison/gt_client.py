@@ -1,9 +1,16 @@
-"""GT datamart client construction — one place, two credential sources.
+"""GT datamart client construction — one place, three credential sources.
 
 Order: ``GT_DATAMART_PG_*`` env vars (the client's native mechanism), then a
 ``[gt_datamart]`` section in the VDL config.ini (host/port/user/password/
-database). Every portfolio_comparison lane that talks to the datamart builds
-its client here, so engagement commands run bare — no env injection ritual.
+database), then the datamart server every other vdl-tools reader uses
+(``get_datamart_postgres_config``: ``[postgres_datamart]`` laid over
+``[postgres]``). Every portfolio_comparison lane that talks to the datamart
+builds its client here, so engagement commands run bare — no env injection
+ritual.
+
+The first two are explicit and still win, so a machine that set either one
+keeps the server it names: when the datamart moves, edit or remove them. A
+machine that set neither follows ``[postgres_datamart]`` with the rest.
 """
 
 
@@ -15,16 +22,14 @@ def make_gt_client():
     except RuntimeError:
         pass  # env vars not set — fall through to config.ini
 
-    from vdl_tools.shared_tools.tools.config_utils import get_configuration
+    from vdl_tools.shared_tools.tools.config_utils import (
+        get_configuration,
+        get_datamart_postgres_config,
+    )
 
     cfg = get_configuration()
     if "gt_datamart" not in cfg:
-        raise RuntimeError(
-            "GT datamart credentials not found. Either export GT_DATAMART_PG_"
-            "HOST/USER/PASSWORD (and optionally PORT/DATABASE), or add a "
-            "[gt_datamart] section with host/port/user/password/database to "
-            "your VDL config.ini."
-        )
+        return GtDatamartClient(**get_datamart_postgres_config(cfg), database="gt_datamart")
     section = cfg["gt_datamart"]
     return GtDatamartClient(
         host=section.get("host"),
