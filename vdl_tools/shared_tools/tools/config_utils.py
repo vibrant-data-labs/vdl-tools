@@ -51,3 +51,27 @@ def get_configuration(configpath: pl.Path = None) -> dict:
     config = configparser.ConfigParser()
     config.read(configpath)
     return config
+
+
+DATAMART_SECTION = "postgres_datamart"
+
+
+def get_datamart_postgres_config(config=None) -> dict:
+    """Connection settings for the datamart server (``gt_datamart``, ``research_funding``).
+
+    The datamarts have their own server, apart from the ``[postgres]`` one that holds the
+    caches. ``[postgres_datamart]`` gives what differs from ``[postgres]`` (today only
+    ``host``); ``port``, ``user`` and ``password`` come from ``[postgres]`` unless the
+    datamart section sets them. The database is the caller's to pin. A config without the
+    section raises, so a client never reads the old server's copy without saying so.
+    """
+    config = get_configuration() if config is None else config
+    if DATAMART_SECTION not in config:
+        raise ValueError(
+            f"No [{DATAMART_SECTION}] section in config.ini. The GivingTuesday and research "
+            f"datamarts are on their own server: add [{DATAMART_SECTION}] with its host."
+        )
+    settings = {key: config["postgres"][key] for key in ("host", "port", "user", "password")}
+    settings.update({key: value for key, value in config[DATAMART_SECTION].items() if key in settings})
+    settings["port"] = int(settings["port"])
+    return settings

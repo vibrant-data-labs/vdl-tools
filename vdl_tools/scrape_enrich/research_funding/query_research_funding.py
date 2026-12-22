@@ -18,7 +18,7 @@ from dataclasses import asdict
 import pandas as pd
 
 from vdl_tools.shared_tools.parquet_cache import write_dataframe
-from vdl_tools.shared_tools.tools.config_utils import get_configuration
+from vdl_tools.shared_tools.tools.config_utils import get_datamart_postgres_config
 from vdl_tools.shared_tools.tools.logger import logger
 
 # search_projects page size used when draining all hits for a term.
@@ -45,23 +45,17 @@ def _import_client_cls():
 
 
 def _make_default_client():
-    """Build a ResearchFundingClient from vdl-tools' postgres config.
+    """Build a ResearchFundingClient from vdl-tools' datamart server config.
 
     The client itself does not depend on vdl-tools (it reads
     ``RF_DATAMART_PG_*`` env vars or explicit components, never config.ini);
-    this adapter lives on the vdl-tools side and maps ``get_configuration()``
-    to the client's component args. Database is pinned to
-    ``research_funding`` regardless of what the local config has set.
+    this adapter lives on the vdl-tools side and maps
+    ``get_datamart_postgres_config()`` to the client's component args.
+    Database is pinned to ``research_funding`` regardless of what the local
+    config has set.
     """
     client_cls = _import_client_cls()
-    pg = get_configuration()["postgres"]
-    return client_cls(
-        host=pg["host"],
-        port=int(pg["port"]),
-        user=pg["user"],
-        password=pg["password"],
-        database="research_funding",
-    )
+    return client_cls(**get_datamart_postgres_config(), database="research_funding")
 
 
 def _load_keywords(search_terms_list, search_terms_path, allow_empty=False):
