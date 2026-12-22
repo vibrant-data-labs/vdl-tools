@@ -96,6 +96,10 @@ sibling repos under `/Users/ericberlow/VDL/` for callers. Project repos referenc
 vdl-tools changes by PR number in their commit messages (e.g. "vdl-tools #191") —
 keep doing that so data artifacts can be traced to the code that made them.
 
+"No callers" has to mean no callers in any project repo, not only in vdl-tools. #271 removed
+`display_name.site_texts` as unused; ed_tracker's cleaning step called it in two places and
+could no longer be imported. Functions kept for a project say so in their docstring.
+
 ### 7. Publishing a static page to a `*.vibrantdatalabs.org` address
 Full comparison and the proposal for one unified publisher: `docs/PUBLISHING_SITES.md`.
 

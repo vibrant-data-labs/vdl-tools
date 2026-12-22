@@ -407,3 +407,35 @@ def test_redirects_for_the_site_owner_can_come_from_the_domain_cache(monkeypatch
 def test_site_owner_needs_choose():
     with pytest.raises(ValueError):
         display_name.pick_names(network(), None, "id", "Organization", choose=False, site_owner=True)
+
+
+GOOD_PAGE ="Good Org runs after-school clubs. " * 20
+
+
+def test_site_texts_skip_junk_pages_and_try_the_key_without_www(monkeypatch):
+    pages = {"good.org": (GOOD_PAGE, 0), "parked.org": ("This domain is for sale.", 0)}
+    monkeypatch.setattr(display_name, "combined_texts", lambda keys, session: {k: pages[k] for k in keys if k in pages})
+    out = display_name.site_texts(["https://WWW.Good.org/", "parked.org", None], session=None)
+    assert out == {"https://WWW.Good.org/": GOOD_PAGE}
+
+
+def test_site_texts_from_the_firecrawl_tables_go_by_the_stored_verdict(monkeypatch):
+    # Rows as combined_texts_v2 returns them: text, errors, the stored verdict, the last fetch.
+    pages = {
+        "good.org": (GOOD_PAGE, 0, "ok", None),
+        # The same text would classify as ok; the scrape judged the site and stored "thin".
+        "judged.org": (GOOD_PAGE, 0, "thin", None),
+        # No stored verdict: classified here, as website_quality.website_evidence does.
+        "unjudged.org": (GOOD_PAGE, 0, "", None),
+    }
+    monkeypatch.setattr(
+        display_name, "combined_texts_v2", lambda keys, session: {k: pages[k] for k in keys if k in pages}
+    )
+    monkeypatch.setattr(display_name, "combined_texts", lambda keys, session: pytest.fail("read the in-house table"))
+    out = display_name.site_texts(["good.org", "judged.org", "unjudged.org"], session=None, scrape_backend="firecrawl")
+    assert sorted(out) == ["good.org", "unjudged.org"]
+
+
+def test_site_texts_refuse_an_unknown_backend():
+    with pytest.raises(KeyError):
+        display_name.site_texts(["good.org"], session=None, scrape_backend="v3")
