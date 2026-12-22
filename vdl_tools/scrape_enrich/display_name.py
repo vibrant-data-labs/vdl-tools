@@ -27,7 +27,8 @@ the legal name is the complete name and the DBA is cleaned.
 
 ``pick_names`` is the routine around the model that orgs and funders share: which
 prompt each row gets, the other organizations on a shared website, which answers
-are not used, and naming those again from the filed name.
+are not used, and naming those again from the filed name. ``site_texts`` looks up
+the scraped text to show the model.
 
 ``gpt-oss-120b`` was chosen over ``qwen3.8-27b`` and ``mistral-small`` on 400
 Giving Tuesday orgs, 100 from each of four kinds (DBA, name joined from two lines,
@@ -51,8 +52,9 @@ from typing import Literal
 import pandas as pd
 from pydantic import BaseModel, ValidationError
 
-from vdl_tools.scrape_enrich.url_keys import website_domain
-from vdl_tools.scrape_enrich.website_quality import final_domain
+from vdl_tools.scrape_enrich.scraper.text_quality import classify_text_quality
+from vdl_tools.scrape_enrich.url_keys import extract_website_name, website_domain
+from vdl_tools.scrape_enrich.website_quality import combined_texts, combined_texts_v2, final_domain
 from vdl_tools.shared_tools.openai.prompt_response_cache_sql import PromptResponseCacheSQL
 from vdl_tools.shared_tools.tools.logger import logger
 
@@ -410,6 +412,52 @@ def name_words(name):
         Its lowercase words, without ``GENERIC_WORDS``.
     """
     return set(re.findall(r"[a-z0-9]+", str(name).lower())) - GENERIC_WORDS
+
+
+def site_texts(websites, session, scrape_backend="inhouse"):
+    """The scraped text of each website, where the scrape tables hold a usable one.
+
+    Usable means the verdict is ``ok`` (not parked, blocked, garbled or thin): the verdict the
+    Firecrawl scrape stored, or ``classify_text_quality`` for the in-house table, which stores
+    none. The key can be written with or without ``www.`` and in either case, so both forms
+    are tried.
+
+    Nothing in vdl-tools calls this. ed_tracker's cleaning step does
+    (``cleaning/clean_final_results.py`` and ``cleaning/funder_attributes.py``), to give
+    ``pick_names`` the text of each organization's and funder's website. It was removed once as
+    having no callers (#271); search the project repos before removing it again.
+
+    Parameters
+    ----------
+    websites : iterable of str
+        URLs or ``extracted_website_key`` values.
+    session : sqlalchemy.orm.Session
+        Session on the database that holds the scrape tables.
+    scrape_backend : {"inhouse", "firecrawl"}
+        Which tables the project's pipeline scraped into, as for ``website_quality.gate_websites``:
+        ``web_pages_parsed`` (the default) or ``web_pages_parsed_v2``. Read the one the
+        summarizer read. A project that has not been scraped through Firecrawl has next to
+        nothing in the second.
+
+    Returns
+    -------
+    dict
+        website -> its scraped text, only for the websites that have a usable one.
+    """
+    read = {"inhouse": combined_texts, "firecrawl": combined_texts_v2}[scrape_backend]
+    keys = {w: extract_website_name(w) for w in websites if isinstance(w, str) and w}
+    variants = {w: list(dict.fromkeys([k, k.lower().removeprefix("www.")])) for w, k in keys.items() if k}
+    found = read({k for ks in variants.values() for k in ks}, session)
+    out = {}
+    for website, ks in variants.items():
+        for k in ks:
+            text, errors, *stored = found.get(k, ("", 0))
+            # The Firecrawl table stores its verdict third; the in-house table has none.
+            verdict = (stored[0] if stored else "") or classify_text_quality(text, errors)
+            if text and verdict == "ok":
+                out[website] = text
+                break
+    return out
 
 
 def site_siblings(names, sites):
