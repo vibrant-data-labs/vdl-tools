@@ -125,6 +125,26 @@ CNAME), used by climate-health-taxonomy and climate-finance-data-infrastructure 
   small table (html, json, png, jpg, gif, svg, sh) — e.g. `.css`, `.js`, `.ico`, `.webp`.
 - CloudFront TTL is ~2–4 min, so re-uploads show up without an invalidation.
 
+### 8. The Giving Tuesday pull drops every grant-giver unless you set a share
+`scrape_enrich.givingtuesday.query_process_givingtuesday_data` (used by ed_tracker,
+civic-future-atlas, affordable-housing and oceans) defaults to `granter_min_grant_share=0`,
+which removes every search hit that gave at least one grant to another hit. Measured on the
+LFT pull, 2026-12-08: that is 17% of hits (13,710 of 80,767), and 47% of those give under
+10% of their spending as grants. Khan Academy was removed for one $140K grant.
+
+- Pass a share (ed_tracker uses 0.30) to remove a granter only when its grants to
+  organizations (990 Part IX line 1) are at least that share of functional expenses
+  (line 25), pooled over the filing years. Needs givingtuesday-datamart 0.2.2+.
+- `None` removes no one. The argument replaced the `remove_granter_eins` flag in
+  December 2026: `True` is now `0`, `False` is now `None`.
+- The default stays "remove every granter" so the other projects' pulls do not change
+  under them; each should choose a share on purpose.
+- `on_granters_removed` hands back the removed hits with their figures. Persist it: without
+  it a removed granter is indistinguishable from an org the search never found.
+- `force_include_eins` are exempt from the rule.
+- The output's `grant_YYYY` / `total_grants_amount` are grants *received*;
+  `grants_paid_to_orgs` / `grants_paid_share` are grants *paid out*.
+
 ## Where things live (top-level map)
 
 | Area | Module |
