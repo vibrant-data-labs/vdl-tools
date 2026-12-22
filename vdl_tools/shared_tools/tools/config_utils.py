@@ -59,19 +59,15 @@ DATAMART_SECTION = "postgres_datamart"
 def get_datamart_postgres_config(config=None) -> dict:
     """Connection settings for the datamart server (``gt_datamart``, ``research_funding``).
 
-    The datamarts have their own server, apart from the ``[postgres]`` one that holds the
-    caches. ``[postgres_datamart]`` gives what differs from ``[postgres]`` (today only
-    ``host``); ``port``, ``user`` and ``password`` come from ``[postgres]`` unless the
-    datamart section sets them. The database is the caller's to pin. A config without the
-    section raises, so a client never reads the old server's copy without saying so.
+    The optional ``[postgres_datamart]`` section is laid over ``[postgres]``, as the
+    GivingTuesday and research datamarts do in their own ``datamart_config``: a key it gives
+    overrides the same ``[postgres]`` key, and a key it leaves out or leaves empty is
+    inherited. Without the section the datamarts are on the ``[postgres]`` server, as they
+    always were. The database is the caller's to pin.
     """
     config = get_configuration() if config is None else config
-    if DATAMART_SECTION not in config:
-        raise ValueError(
-            f"No [{DATAMART_SECTION}] section in config.ini. The GivingTuesday and research "
-            f"datamarts are on their own server: add [{DATAMART_SECTION}] with its host."
-        )
+    own = config[DATAMART_SECTION] if DATAMART_SECTION in config else {}
     settings = {key: config["postgres"][key] for key in ("host", "port", "user", "password")}
-    settings.update({key: value for key, value in config[DATAMART_SECTION].items() if key in settings})
+    settings.update({key: value for key, value in own.items() if key in settings and str(value).strip()})
     settings["port"] = int(settings["port"])
     return settings

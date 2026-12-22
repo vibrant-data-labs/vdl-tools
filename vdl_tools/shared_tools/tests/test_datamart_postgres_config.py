@@ -1,8 +1,6 @@
-"""The datamart clients connect to [postgres_datamart], with the rest from [postgres]."""
+"""The datamart clients read an optional [postgres_datamart] section laid over [postgres]."""
 
 import configparser
-
-import pytest
 
 from vdl_tools.shared_tools.tools.config_utils import get_datamart_postgres_config
 
@@ -40,6 +38,12 @@ def test_no_database_key_the_caller_pins_it():
     assert "database" not in get_datamart_postgres_config(config)
 
 
-def test_missing_section_raises_instead_of_using_the_old_server():
-    with pytest.raises(ValueError, match=r"\[postgres_datamart\]"):
-        get_datamart_postgres_config(_config(POSTGRES))
+def test_empty_value_in_datamart_section_is_inherited():
+    config = _config(POSTGRES + "\n[postgres_datamart]\nhost = datamart-host\nport =\nuser =\n")
+    assert get_datamart_postgres_config(config) == {
+        "host": "datamart-host", "port": 5432, "user": "vdl", "password": "secret"}
+
+
+def test_without_the_section_the_postgres_server_is_used():
+    assert get_datamart_postgres_config(_config(POSTGRES)) == {
+        "host": "cache-host", "port": 5432, "user": "vdl", "password": "secret"}
