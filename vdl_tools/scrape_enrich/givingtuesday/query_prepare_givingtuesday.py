@@ -42,6 +42,14 @@ def _make_default_client() -> GtDatamartClient:
 # years whenever the datamart client exposes it.
 GOV_GRANTS_COL = "government_grants"
 
+# basic_fields columns behind the regranter test: what the filer paid out in
+# grants to domestic organizations (990 Part IX line 1) and its total
+# functional expenses (Part IX line 25). Exposed by givingtuesday-datamart
+# 0.2.2 and later.
+GRANTS_PAID_COL = "grants_to_domestic_orgs"
+FUNCTIONAL_EXPENSES_COL = "total_functional_expenses"
+GRANT_SHARE_COLS = ["grants_paid_to_orgs", "functional_expenses", "grants_paid_share"]
+
 
 def _load_keywords(search_terms_list, search_terms_path, allow_empty=False):
     if search_terms_list:
@@ -77,6 +85,38 @@ def _pivot_year_col(long_df, ein_col, year_col, value_col, prefix):
     wide.columns = [f"{prefix}_{int(y)}" for y in wide.columns]
     wide[f"total_{prefix}"] = wide.sum(axis=1)
     return wide.reset_index()
+
+
+def _grant_share_by_ein(basic_long):
+    """Grants paid to organizations as a share of functional expenses, per EIN.
+
+    Pools every filing year in ``basic_long``: the sum of 990 Part IX line 1
+    over the sum of line 25, so one unusual year does not decide it. A blank
+    line 1 counts as zero. The share is NaN when the years together report no
+    positive expenses, and is left as filed when it exceeds 1 (a few filers
+    report more in grants than in expenses). Line 1 leaves out grants to
+    individuals and foreign grants, so a scholarship provider is not a
+    regranter by this measure.
+
+    Returns a frame indexed by ``ein`` with ``GRANT_SHARE_COLS``, or ``None``
+    when the datamart client does not expose the two columns.
+    """
+    if basic_long.empty:
+        return pd.DataFrame(columns=GRANT_SHARE_COLS, dtype="float64").rename_axis("ein")
+    if not {GRANTS_PAID_COL, FUNCTIONAL_EXPENSES_COL} <= set(basic_long.columns):
+        return None
+    sums = (
+        basic_long[[GRANTS_PAID_COL, FUNCTIONAL_EXPENSES_COL]]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0)
+        .groupby(basic_long["ein"])
+        .sum()
+        .astype("float64")
+    )
+    sums.columns = GRANT_SHARE_COLS[:2]
+    expenses = sums["functional_expenses"]
+    sums["grants_paid_share"] = (sums["grants_paid_to_orgs"] / expenses).where(expenses > 0)
+    return sums
 
 
 def reformat_ein(filerein):
@@ -184,6 +224,15 @@ def _assemble_cb_shape(hits, basic_long, grants_long, column_for_funding):
     df = base.merge(contrib_wide, on="ein", how="left")
     df = df.merge(grants_wide, on="ein", how="left")
 
+    # Grants paid out against expenses, pooled over the filing years, so a
+    # reader can see how much of an org's spending is regranting. The two
+    # per-year inputs come off the latest-filing row, where they would read
+    # as a second, single-year version of the same figures.
+    grant_shares = _grant_share_by_ein(basic_long)
+    if grant_shares is not None:
+        df = df.drop(columns=[GRANTS_PAID_COL, FUNCTIONAL_EXPENSES_COL], errors="ignore")
+        df = df.merge(grant_shares, left_on="ein", right_index=True, how="left")
+
     if "granters" not in df:
         df["granters"] = [[] for _ in range(len(df))]
     else:
@@ -273,8 +322,10 @@ def query_process_givingtuesday_data(
     client=None,
     return_full_text=True,
     force_include_eins=None,
-    remove_granter_eins=True,
     on_grant_summaries=None,
+    *,
+    granter_min_grant_share=0,
+    on_granters_removed=None,
 ):
     """Return the Crunchbase-shaped DataFrame of grantee orgs matching ``search_terms``.
 
@@ -330,8 +381,25 @@ def query_process_givingtuesday_data(
       optional — passing only ``force_include_eins`` runs in forced-only
       mode. Forced EINs that have no ``basic_fields`` row in the DB are
       logged at WARNING and dropped (there's no identity data to assemble).
-    * ``remove_granter_eins`` — when ``True``, remove the EINs that are
-      granters from the result.
+    * ``granter_min_grant_share`` — decides which granters leave the result.
+      A granter is a hit that gave at least one grant to another hit since
+      ``filter_yr``. Keyword-only; it replaces ``remove_granter_eins``.
+        - ``0`` (default): remove every granter. This is what
+          ``remove_granter_eins=True`` did, and it removes operating
+          nonprofits over a single grant (Khan Academy, for one $140K grant
+          in 2019).
+        - a share such as ``0.30``: remove a granter only when its grants to
+          organizations are at least that share of its functional expenses
+          (``grants_paid_share``, pooled over the filing years since
+          ``filter_yr``). A granter whose share cannot be computed is kept.
+          Needs givingtuesday-datamart 0.2.2 or later.
+        - ``None``: remove no one (the old ``remove_granter_eins=False``).
+      ``force_include_eins`` are exempt at every setting.
+    * ``on_granters_removed`` — optional callback receiving one DataFrame row
+      per hit that the granter rule removed (``ein``, ``id``,
+      ``Organization``, the three grant-share columns and
+      ``n_grantees_in_search``), so a consumer can keep a record of what was
+      dropped and why. Called once, including with an empty frame.
 
     * ``on_grant_summaries`` — optional callback receiving yearly summaries
       for the returned organizations. Called once, including for empty results,
@@ -353,7 +421,13 @@ def query_process_givingtuesday_data(
       slice of the contributions above): ``government_grants_YYYY``,
       ``total_government_grants``. Blank lines pivot to 0.
     * Grants per year: ``grant_YYYY``, ``total_grants_amount``,
-      ``last_grant_year``, ``granters`` (EIN and three name fields).
+      ``last_grant_year``, ``granters`` (EIN and three name fields). These
+      are grants *received*.
+    * Grants paid out, pooled over the filing years (datamart 0.2.2+):
+      ``grants_paid_to_orgs`` (990 Part IX line 1), ``functional_expenses``
+      (line 25), ``grants_paid_share`` (the first over the second, NaN
+      without positive expenses), and ``n_grantees_in_search`` (how many
+      other search hits the org gave a grant to; 0 for most).
     * CB-shaped funding aliases: ``Funding_YYYY`` (mirror of the
       ``column_for_funding`` per-year columns), ``Total_Funding_$``,
       ``Last_Funding_Year``.
@@ -406,22 +480,73 @@ def query_process_givingtuesday_data(
         len(hits_search),
         len(hits_forced),
     )
+    removed_columns = ["ein", "id", "Organization", *GRANT_SHARE_COLS, "n_grantees_in_search"]
     if not eins:
         if on_grant_summaries is not None:
             on_grant_summaries([])
+        if on_granters_removed is not None:
+            on_granters_removed(pd.DataFrame(columns=removed_columns))
         return pd.DataFrame()
 
     basic_long = _records_to_df(client.get_basic_fields(eins, min_taxyear=filter_yr))
     grant_summaries = client.get_grant_summaries(eins, role="grantee", min_taxyear=filter_yr)
-    all_granter_eins = set(granter.ein for grant_summary in grant_summaries for granter in grant_summary.granters)
+    # For each granter, the hits it gave a grant to.
+    grantees_by_granter = {}
+    for grant_summary in grant_summaries:
+        for granter in grant_summary.granters:
+            grantees_by_granter.setdefault(granter.ein, set()).add(grant_summary.ein)
+    n_grantees = {ein: len(grantees) for ein, grantees in grantees_by_granter.items()}
 
-    if remove_granter_eins:
-        # Remove from hits the EINs thare in all_granter_eins
+    grant_shares = _grant_share_by_ein(basic_long)
+    removed_eins = set()
+    if granter_min_grant_share is not None:
         forced = set(force_include_eins or [])
-        clean_hit_eins = seen.difference(all_granter_eins - forced)
+        granter_hits = (seen & set(grantees_by_granter)) - forced
+        if granter_min_grant_share <= 0:
+            # Zero asks for every granter, so no share is looked up: a granter
+            # with no reported expenses goes too, and an older datamart
+            # client, which reports no grants paid, still works.
+            removed_eins = granter_hits
+        else:
+            if grant_shares is None:
+                raise ValueError(
+                    "granter_min_grant_share needs grants_to_domestic_orgs and "
+                    "total_functional_expenses from get_basic_fields: update "
+                    "givingtuesday-datamart to 0.2.2 or later"
+                )
+            share = grant_shares["grants_paid_share"]
+            # A granter without a computable share is kept: NaN fails the test.
+            removed_eins = {
+                ein for ein in granter_hits
+                if share.get(ein, float("nan")) >= granter_min_grant_share
+            }
+        logger.info(
+            "Granter rule: %d hit(s) gave a grant to another hit; removed %d, kept %d (min grant share: %s)",
+            len(granter_hits),
+            len(removed_eins),
+            len(granter_hits) - len(removed_eins),
+            granter_min_grant_share,
+        )
+    clean_hit_eins = seen - removed_eins
 
-    else:
-        clean_hit_eins = seen
+    if on_granters_removed is not None:
+        # The same two-line name the returned rows carry, so a removed org
+        # can be looked up by the name it would have had.
+        names = {
+            h.ein: resolve_name_lines(
+                *(v if isinstance(v, str) else None for v in (h.name, h.name_secondary, h.dba_name))
+            )[0]
+            for h in hits
+        }
+        removed = pd.DataFrame({"ein": sorted(removed_eins)})
+        removed["id"] = removed["ein"].map(lambda e: f"givingtuesday_{reformat_ein(e)}")
+        removed["Organization"] = removed["ein"].map(names)
+        if grant_shares is not None:
+            removed = removed.merge(grant_shares, left_on="ein", right_index=True, how="left")
+        removed["n_grantees_in_search"] = removed["ein"].map(n_grantees)
+        removed["ein"] = removed["ein"].map(reformat_ein)
+        on_granters_removed(removed.reindex(columns=removed_columns))
+
     basic_long = basic_long[basic_long["ein"].isin(clean_hit_eins)]
     clean_grants = [g for g in grant_summaries if g.ein in clean_hit_eins]
     grants_long = _records_to_df(clean_grants)
@@ -437,6 +562,8 @@ def query_process_givingtuesday_data(
             )
 
     df = _assemble_cb_shape(hits, basic_long, grants_long, column_for_funding)
+    # ``ein`` is NN-NNNNNNN by now; the grant summaries key on the bare digits.
+    df["n_grantees_in_search"] = [n_grantees.get(ein.replace("-", ""), 0) for ein in df["ein"]]
 
     if on_grant_summaries is not None:
         returned_eins = set(df["ein"].str.replace("-", "", regex=False)) if not df.empty else set()

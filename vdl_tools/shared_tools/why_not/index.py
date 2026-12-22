@@ -111,6 +111,10 @@ def load_source(src: Source, log) -> tuple[object, Artifact, dict]:
             mtime = str(lineage.get("created_at") or "")[:10] or None
             note = f"fallback after {src.uri} failed" if attempt else None
             return obj, Artifact(src.key, src.label, str(uri), "ok", rows=rows, mtime=mtime, note=note), lineage
+        except FileNotFoundError:
+            # An S3 artifact always counts as readable above, so one a run never
+            # wrote surfaces here. It is missing, not broken.
+            log(f"  {src.key}: missing ({uri})")
         except Exception as exc:  # noqa: BLE001 - one bad artifact must not kill the index
             last_error = f"{type(exc).__name__}: {exc}"[:300]
             log(f"  {src.key}: ERROR {last_error}")
