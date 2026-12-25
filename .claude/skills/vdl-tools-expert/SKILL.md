@@ -117,7 +117,9 @@ dict, with no exception raised. The One Earth restart made only 201 of 7,558 mis
 calls for this reason. Before re-running after an outage (rate limit, credit, network),
 pass a higher `max_errors` or retry in the caller, then check that every input id
 came back. A database timeout during a save is different: those calls stored no row,
-so they are re-requested.
+so they are re-requested. Activity extraction (`run_extraction_prompt`) passes
+`max_errors=3` since the VIB-301 cleanup (December 2026), so its reruns retry a failed
+organization until it has failed 3 times.
 
 Activity extraction is a sharp case (2026-12-12). Any edit to an extraction prompt's
 text or schema re-extracts every organization, and the new activity wording no longer

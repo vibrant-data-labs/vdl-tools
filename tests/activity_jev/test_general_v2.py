@@ -119,7 +119,7 @@ def test_openai_prompts_send_the_same_request_as_before(monkeypatch):
     # No backend or output cap is added for OpenAI, so existing cache keys still match
     built, sent = _run_with_fake_cache(monkeypatch, GENERAL_EXTRACTION_PROMPT_V2)
     assert built["api_backend"] == "openai"
-    assert set(sent) - {"read_from_cache", "write_to_cache", "n_per_commit", "max_workers"} == {"reasoning"}
+    assert set(sent) - {"read_from_cache", "write_to_cache", "n_per_commit", "max_workers", "max_errors"} == {"reasoning"}
 
 
 def test_deepseek_prompt_goes_to_baseten(monkeypatch):

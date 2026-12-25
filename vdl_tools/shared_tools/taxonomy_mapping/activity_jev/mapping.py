@@ -335,7 +335,7 @@ def jev_gateway_request(
     from ...openai.prompt_response_cache_jev import JevPromptResponseCacheSQL
 
     class CompleteNoulCache(JevPromptResponseCacheSQL):
-        """Store an incomplete or invalid gateway answer as an error so a later run retries it."""
+        """Store an incomplete or invalid gateway answer as an error; later runs retry it until it has failed 3 times."""
 
         def get_completion(self, prompt_str, text, return_all=False, **kwargs):
             response = super().get_completion(prompt_str, text, return_all=True, **kwargs)

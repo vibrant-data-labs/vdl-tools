@@ -205,6 +205,13 @@ def test_rejects_invalid_configuration_and_unhandled_generation_options(cache):
         cache.get_completion("", "state", max_output_tokens=100)
 
 
+@pytest.mark.parametrize("key", ["model", "state", "questions"])
+def test_extra_body_cannot_replace_the_request(cache, gateway, key):
+    with pytest.raises(ValueError, match=key):
+        cache.get_completion("", "state", extra_body={key: "other"})
+    assert not gateway
+
+
 @pytest.mark.parametrize("provider,extra_body,expected", [
     (None, {}, None),
     ("typesafe-ai", {}, {"order": ["typesafe-ai"]}),

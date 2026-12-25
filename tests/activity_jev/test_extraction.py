@@ -115,6 +115,8 @@ def test_run_extraction_prompt_uses_shared_instructor_cache(monkeypatch):
     assert captured["init"]["model"] == prompt.model
     assert captured["bulk"].get("reasoning") == prompt.reasoning
     assert captured["bulk"]["max_workers"] == 3
+    # an organization that failed is tried again on reruns, up to 3 times
+    assert captured["bulk"]["max_errors"] == 3
     assert "text_format" not in captured["bulk"]
     assert run_extraction_prompt([], prompt) == {}
 

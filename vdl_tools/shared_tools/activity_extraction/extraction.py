@@ -8,7 +8,7 @@ carrying plain-language evidence fields.
 
 What the profile asks for is set by an ``ExtractionPrompt``: the instructions, the
 Pydantic response schema, and the labels used to render it. ``general.py`` holds the
-one prompt in use; the engine does not depend on it.
+prompts in use (v1, v2, and v2 on DeepSeek); the engine does not depend on them.
 
 Schema contract
 ---------------
@@ -239,7 +239,8 @@ def run_extraction_prompt(
     -------
     dict[str, BaseModel]
         cache key -> parsed ``prompt.response_model``. Inputs whose request failed are
-        absent; `extract_frame` records them as ``request_failed``.
+        absent; `extract_frame` records them as ``request_failed``. A rerun tries them
+        again until they have failed 3 times.
     """
     started = perf_counter()
     logger.info("Opening extraction prompt cache for %d organizations (model=%s, workers=%d, read_cache=%s)", len(given_ids_texts), prompt.model, max_workers, read_from_cache)
@@ -271,6 +272,9 @@ def run_extraction_prompt(
             write_to_cache=write_to_cache,
             n_per_commit=n_per_commit,
             max_workers=max_workers,
+            # Each rerun tries a failed organization again until it has failed 3 times. The
+            # cache's default of 1 would skip it on every rerun, with no warning.
+            max_errors=3,
             **api_kwargs,
         )
         logger.info("Extraction prompt cache/model calls complete: %d/%d profiles in %.1fs", len(profiles), len(given_ids_texts), perf_counter() - started)

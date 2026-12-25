@@ -24,6 +24,8 @@ from vdl_tools.shared_tools.openai.prompt_response_cache_sql import (
 JEV_GATEWAY_URL = "https://ai-gateway.vercel.sh/typesafe/v1/systemone"
 JEV_GATEWAY_MODEL = "typesafe-ai/jev"
 _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+# Request fields this cache sets itself; extra_body may not replace them.
+_RESERVED_BODY_KEYS = {"model", "state", "questions"}
 logger = logging.getLogger(__name__)
 
 
@@ -55,6 +57,8 @@ class JevPromptResponseCacheSQL(PromptResponseCacheSQL):
     Routing uses the base cache's ``model_provider`` preference and per-call
     ``extra_body`` options. Use ``providerOptions.gateway.only`` in ``extra_body``
     for a strict provider restriction. Routing options participate in cache identity.
+    ``extra_body`` may not set ``model``, ``state`` or ``questions``: the stored answer
+    would then belong to a different request than its cache key says.
 
     A cache instance stops new calls and retries after ``max_server_errors`` HTTP
     5xx responses (default 10, including retry attempts). In-flight calls finish;
@@ -123,12 +127,13 @@ class JevPromptResponseCacheSQL(PromptResponseCacheSQL):
         self, prompt_str: str, text: str, return_all: bool = False, **kwargs
     ):
         """Evaluate state with Jev; the cache supplies ``prompt_str`` for identity."""
-        self._check_circuit()
         request_kwargs = self._request_kwargs(kwargs)
         request_kwargs.pop("api_backend")
         extra_body = request_kwargs.pop("extra_body", {}) or {}
         if request_kwargs:
             raise TypeError(f"Jev does not accept Responses API options: {sorted(request_kwargs)}")
+        if reserved := _RESERVED_BODY_KEYS & set(extra_body):
+            raise ValueError(f"extra_body cannot set {sorted(reserved)}")
         body = {"model": self.model, "state": text, "questions": self.questions, **extra_body}
         headers = {"Authorization": f"Bearer {get_vercel_client().api_key}"}
         for attempt in range(self.max_retries + 1):
@@ -156,6 +161,8 @@ class JevPromptResponseCacheSQL(PromptResponseCacheSQL):
                         self._server_errors += 1
                         if self._server_errors >= self.max_server_errors:
                             self._circuit_open.set()
+                    # Stop now if this error was the one that opened the circuit, rather
+                    # than sleeping and retrying first.
                     self._check_circuit()
                 if response.status_code not in _RETRYABLE_STATUS_CODES or attempt == self.max_retries:
                     response.raise_for_status()

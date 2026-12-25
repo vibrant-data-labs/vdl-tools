@@ -40,6 +40,12 @@ def create_deterministic_sha256(value):
     -------
     str
         64 hex characters.
+
+    Notes
+    -----
+    A value JSON cannot write is hashed as its ``str()``. That is stable for dates and
+    paths, but a plain object's ``str()`` holds its memory address, so its hash changes
+    from run to run. Pass only values whose ``str()`` is stable.
     """
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode()

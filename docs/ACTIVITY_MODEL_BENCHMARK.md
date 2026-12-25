@@ -5,8 +5,13 @@ activity extraction in `vdl_tools/shared_tools/activity_extraction`? This page r
 was measured, how the judges were built and why they changed, and what is still open. Work
 from 2026-11-05 to 2026-11-17.
 
-Code: `model_probe.py` (extractions), `model_judges.py` (judges), and `benchmark/` (reports
-rebuilt from the cache; its `__init__.py` lists the rebuild commands in order).
+**Status (24 December 2026): the study is finished and its code has been removed** (VIB-301). The
+rest of this page is the record as written in November. DeepSeek V4.1 Flash was chosen afterwards
+for the v2 extraction (13 December 2026; `GENERAL_EXTRACTION_PROMPT_V2_DEEPSEEK` in `general.py`).
+
+The code was `model_probe.py` (extractions), `model_judges.py` (judges) and `benchmark/` (reports
+rebuilt from the cache), in `vdl_tools/shared_tools/activity_extraction`. To run it again, restore
+those files from commit `fb33d2c` (in PR vibrant-data-labs/vdl-tools#273).
 
 ## Where it stands
 
@@ -221,10 +226,10 @@ evidence quotes are verbatim 99% of the time.
 
 ## How the judges were built, and why they changed
 
-Every version stays in `model_judges.py`, so its stored verdicts can still be read back.
-Current runs use precision v3.2 and recall v2.1. The reports from earlier versions were
-deleted, since their judges were superseded and the verdicts are still in the cache. The
-reasons for each change:
+The final results use precision v3.2 and recall v2.1. Every version's verdicts are still in the
+cache; reading them back needs the response models in `model_judges.py`, from the commit named at
+the top. The reports from earlier versions were deleted because they were superseded. The reasons
+for each change:
 
 | Version | What changed, and why |
 |---|---|
@@ -334,6 +339,8 @@ reference (about 8–10 hours).
 
 ## How to run
 
+Restore the code first, from the commit named at the top.
+
 - **Credentials:** an OpenAI key for the baseline and the judges, and a Baseten key
   (`BASETEN_API_KEY`, or `api_key` under `[baseten]` in the config).
 - **Postgres:** read access to the prompt cache (`prompt` and `prompt_response`) for the
@@ -350,7 +357,7 @@ reference (about 8–10 hours).
 Everything the reports use is in the Postgres cache: every extraction, judge verdict,
 alignment, miss match, wall-clock latency (saved in the response metadata) and token count.
 Every CSV and report under `data_out/activity_extraction_judges/` can be rebuilt at no cost
-with the commands in `benchmark/__init__.py`. A rebuild on 2026-11-17 reproduced the saved
+with the commands in `benchmark/__init__.py`, once the code is restored. A rebuild on 2026-11-17 reproduced the saved
 files exactly, apart from bootstrap intervals, which moved by up to 0.003 until the row order
 was made fixed.
 

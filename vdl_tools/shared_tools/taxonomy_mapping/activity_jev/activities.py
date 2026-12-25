@@ -164,8 +164,9 @@ def _core_first_paths(activity_paths, activities):
 def _rollup_paths(activity_paths, activities, taxonomy):
     """Union every matched activity path to its organization, keeping per-activity evidence.
 
-    All activities count equally toward membership; ``prominence`` is carried as metadata
-    only. No probability or activity count influences the funding split performed later.
+    Every activity passed in counts equally toward membership. ``prominence`` is only
+    carried along here, but under ``core_first`` the caller has already used it to choose
+    which activities reach this step. No probability or activity count influences the funding split performed later.
 
     Parameters
     ----------

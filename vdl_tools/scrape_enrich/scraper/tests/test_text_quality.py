@@ -1,9 +1,9 @@
 from vdl_tools.scrape_enrich.scraper.text_quality import (
+    JOIN_CHARS,
     classify_text_quality,
     looks_like_bot_wall,
     looks_like_garbled_text,
 )
-from vdl_tools.shared_tools.web_summarization.make_page_text import JOIN_CHARS
 
 LONG = "Real org text about climate work. " * 20
 

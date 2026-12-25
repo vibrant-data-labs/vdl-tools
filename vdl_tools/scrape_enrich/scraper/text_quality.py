@@ -13,8 +13,11 @@ instead. A squatted domain, a bot wall and binary mojibake all produced
 fabricated summaries before this module was consulted at the summarize step.
 """
 
-from vdl_tools.shared_tools.web_summarization.make_page_text import JOIN_CHARS
 import re
+
+# Separates the ``URL: ... TEXT: ...`` blocks of one site's pages in the combined text that
+# make_page_text builds; split on here to judge the first page on its own.
+JOIN_CHARS = "\n----\n"
 
 # Parked/for-sale pages answer HTTP but carry no org text. Conservative,
 # lowercase substrings. Includes marketplace brand names (squadhelp, afternic,
@@ -139,6 +142,8 @@ def _is_not_found_screen(text: str) -> bool:
         return False
     first_page = text.split(JOIN_CHARS, 1)[0].lower()
     return any(marker in first_page for marker in NOT_FOUND_MARKERS)
+
+
 def looks_parked(text) -> bool:
     """Whether ``text`` is a registrar's parked or for-sale page."""
     lowered = str(text).lower()

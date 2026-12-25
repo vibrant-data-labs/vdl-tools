@@ -1,6 +1,7 @@
 import os
 import pandas as pd
 
+from vdl_tools.scrape_enrich.scraper.text_quality import JOIN_CHARS
 from vdl_tools.shared_tools.openai.openai_api_utils import num_tokens_from_messages, get_num_tokens
 from vdl_tools.shared_tools.openai.openai_constants import MODEL_DATA
 from vdl_tools.shared_tools.tools.logger import logger
@@ -14,9 +15,6 @@ MIN_SUMMARY_LENGTH = 100
 MAX_SUMMARY_LENGTH = 500
 MODEL = "gpt-4.1-mini"
 MIN_TEXT_LENGTH = 50
-# Separates the ``URL: ... TEXT: ...`` blocks of one site's pages in the combined
-# text; text_quality splits on it to judge the first page on its own.
-JOIN_CHARS = "\n----\n"
 
 
 def _make_full_url(record: ScrapedPageRecord):

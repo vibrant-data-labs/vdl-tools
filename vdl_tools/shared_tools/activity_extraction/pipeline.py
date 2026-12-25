@@ -33,7 +33,10 @@ class ExtractionResult:
         ID, name and website values; ``url`` is None without a URL column),
         ``extraction_run_id``, ``source_sha256``, ``text_chars``, ``Description``, ``summary``, ``coverage``, ``n_activities``,
         ``extraction_status`` (``success``, ``empty``, ``missing_text`` or
-        ``request_failed``) and the prompt's organization-level fields.
+        ``request_failed``) and the prompt's organization-level fields. ``source_sha256``
+        hashes the text sent to the model (the ``ORGANIZATION:`` header plus the website
+        text cut at ``MAX_PROMPT_CHARS``), not the raw scrape; ``text_chars`` is the length
+        of that cut text without the header.
     activities : pandas.DataFrame
         One row per extracted activity: ``activity_id``, ``uid``, ``name``,
         ``activity_index``, ``extraction_run_id``, ``source_sha256``, every activity
@@ -114,6 +117,7 @@ def extract_frame(
     ids = organizations[id_col].astype(str)
     if organizations[id_col].isna().any() or ids.duplicated().any():
         raise ValueError("Organization IDs must be non-null and unique")
+    # one OrgInput per row; a blank or missing website becomes None
     orgs = [
         OrgInput(
             uid=str(row[id_col]),
@@ -122,6 +126,7 @@ def extract_frame(
         )
         for row in organizations.to_dict("records")
     ]
+    # no texts supplied: read them by website, then key them by organization
     if website_texts is None:
         by_url = load_website_texts([o.url for o in orgs if o.url])
         website_texts = {o.uid: by_url[o.url] for o in orgs if o.url in by_url}
@@ -129,10 +134,12 @@ def extract_frame(
     texts = dict(inputs)
     logger.info("Extracting %d usable organization profiles through the shared prompt cache", len(inputs))
     profiles = run_extraction_prompt(inputs, prompt, max_workers=max_workers)
+    # one row per organization whatever happened, and one row per extracted activity
     org_rows, activity_rows = [], []
     for org in orgs:
         profile = profiles.get(org.uid)
         source_hash = create_deterministic_sha256(texts[org.uid]) if org.uid in texts else None
+        # start from the failure case; a returned profile overwrites it below
         record = {
             "uid": org.uid,
             "name": org.name,
@@ -167,6 +174,7 @@ def extract_frame(
                 }
                 activity_rows.append(row)
         org_rows.append(record)
+    # fixed column lists, so an empty run still has every column
     org_columns = [
         "uid",
         "name",

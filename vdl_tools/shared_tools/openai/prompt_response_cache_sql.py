@@ -880,6 +880,11 @@ class PromptResponseCacheSQL():
         -------
         tuple
             (completion or error dict, bool): second element True if an error occurred.
+
+        Raises
+        ------
+        BulkRequestAborted
+            Passed on rather than returned as an error: the whole run has to stop.
         """
         try:
             completion = self.get_completion(prompt_str, text, **kwargs)
@@ -1121,6 +1126,13 @@ class PromptResponseCacheSQL():
         dict[str, dict]
             Map from given_id to response dict (e.g. response_text, response_full).
             Only includes given_ids that succeeded or were found in cache.
+
+        Raises
+        ------
+        BulkRequestAborted
+            A subclass stopped the run (the Jev cache does, after repeated server
+            errors). Responses that had already come back are saved first; nothing
+            is returned.
         """
         read_from_cache, write_to_cache = _resolve_cache_flags(
             read_from_cache, write_to_cache, use_cached_result,
@@ -1176,6 +1188,8 @@ class PromptResponseCacheSQL():
         def _api_only(given_id_text):
             """Worker: API call only, no session access. Returns (given_id, text, response_or_err, error_flag)."""
             given_id, text = given_id_text
+            # An abort is returned as this item's response, not raised: a raise would make
+            # executor.map drop the chunk's finished results before they are saved.
             try:
                 response, error = self.get_completion_catch_error(
                     prompt_str=self.prompt.prompt_str,
