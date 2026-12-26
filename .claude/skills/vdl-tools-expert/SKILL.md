@@ -136,6 +136,16 @@ instead of writing the quote and cap again. It quotes only unanswered requests, 
 against the cap between batches, counts what earlier tries spent, and lists calls with no answer. Give
 each run its own folder, because the spending record in it counts toward the cap.
 
+**The cache keeps one answer per (prompt, `given_id`, model, options), so a second text under the same id
+replaces the first answer** (confirmed 2026-12-26). The December activity extraction sent some organizations
+their website and then their description under the same uid: none of the 52 website answers is left, and a
+re-run would pay for them again. When one organization gets two texts under one prompt, give the second its own
+id (the mapping engine uses `<uid>#description`).
+
+For the website text an extraction reads, use `activity_extraction/website_text.py` (`stored_website_texts`):
+stored pages plus the shared overlay, no scraping, the same text the December extraction used.
+`extraction.load_website_texts` scrapes what is missing and ignores the overlay, so its text differs.
+
 Activity extraction is a sharp case (2026-12-12). Any edit to an extraction prompt's
 text or schema re-extracts every organization, and the new activity wording no longer
 matches existing Jev scores, labels or checker answers. That is why

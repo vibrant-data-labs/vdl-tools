@@ -162,6 +162,13 @@ def stop_unless_approved(step: str, quote_usd: float, spent_usd: float, cap_usd:
 # The paid step
 # ---------------------------------------------------------------------------
 
+def stop_if_unfinished(step: str, not_answered: pd.DataFrame) -> None:
+    """Stop when requests failed that another try could still answer."""
+    n_again = int((not_answered["n_errors"] < MAX_ERRORS).sum())
+    if n_again:
+        raise RuntimeError(f"{step}: {n_again:,} requests failed. Run again to retry them; answers so far are kept.")
+
+
 def make_batches(to_call: list[tuple[str, str]], batch_size: int, warm_up: bool) -> list[list[tuple[str, str]]]:
     """Split requests into batches. With ``warm_up``, the first two go one at a time."""
     singles = [[request] for request in to_call[:2]] if warm_up else []

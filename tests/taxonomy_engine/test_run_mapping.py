@@ -117,9 +117,9 @@ def update(monkeypatch, tmp_path, settings, workbook, earlier, add_record):
     """Run an update after ``earlier``, for {uid: activity}; ``absent`` request ids have no answer."""
     add_record()
 
-    def run(activities, absent=(), settings=settings, folder="new", **kwargs):
+    def run(activities, absent=(), settings=settings, folder="new", read=None, **kwargs):
         pool, extraction = organizations(activities)
-        monkeypatch.setattr(run_mapping, "read_extraction", lambda uri: extraction)
+        monkeypatch.setattr(run_mapping, "read_extraction", read or (lambda uri: extraction))
         for module in (jev_scoring, band_checker):
             monkeypatch.setattr(module, "open_session", nullcontext)
         monkeypatch.setattr(jev_scoring, "jev_cache", lambda session, questions, name: AnsweringCache(
@@ -177,6 +177,42 @@ def test_a_text_without_scores_stops_the_run(update, tmp_path):
     with pytest.raises(RuntimeError, match="have no scores"):
         update({"a": "Plants oaks", "b": "Sells solar"}, absent={"b#d0"})
     assert not (tmp_path / "new/run.json").exists()
+
+
+def test_new_organizations_are_extracted_once(update, tmp_path, monkeypatch, earlier):
+    activities = {"a": "Plants oaks", "b": "Sells solar"}
+    asked = []
+
+    def extract(new_orgs, uri, extraction, folder, cap, run, *sources):
+        asked.append((new_orgs["uid"].tolist(), uri, cap))
+        if not run:
+            return None
+        (folder / "extraction").mkdir(parents=True)
+        (folder / "extraction/run.json").write_text(json.dumps({"answers_from": {"not answered": 0}}))
+        return {}
+
+    monkeypatch.setattr(run_mapping, "extract_new_organizations", extract)
+    # before the extraction, only a's lines of work are there; the run's own folder has both
+    only_a, both = (organizations(part)[1] for part in ({"a": "Plants oaks"}, activities))
+
+    def read(uri):
+        return both if uri.endswith("new/extraction") else only_a
+
+    assert update(activities, read=read) is None                       # quoted only
+    assert update(activities, read=read, run=True, caps_usd={"extraction": 5}) is not None
+    assert asked == [(["b"], "extraction 2", None), (["b"], "extraction 2", 5)]
+    record = json.loads((tmp_path / "new/run.json").read_text())
+    assert record["extraction"] == str((tmp_path / "new/extraction").resolve())
+    assert record["calls_failed"]["extraction"] == 0
+    # a second try in the same folder reads what was saved
+    (tmp_path / "new/run.json").unlink()
+    assert update(activities, read=read) is not None
+    assert len(asked) == 2
+
+
+def test_an_extraction_that_lost_organizations_stops_the_run(update):
+    with pytest.raises(ValueError, match="1 organizations had lines of work"):
+        update({"a": "Plants oaks"}, read=lambda uri: organizations({"b": "Sells solar"})[1])
 
 
 def test_folders_run_kinds_and_caps_are_checked(update, earlier):

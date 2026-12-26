@@ -115,19 +115,20 @@ def read_previous_run(folder: Path, settings: MappingSettings) -> dict:
     What an update run reuses from the run before it.
 
     Returns:
-        dict with "record", "uids" (its organizations), "unit_ids" (its texts), and what each paid step takes as
-        its ``previous``: "full_pass", "checker" and "deep_pass".
+        dict with "record", "uids" (its organizations), "uids_with_lines" (those with lines of work), "unit_ids"
+        (its texts), and what each paid step takes as its ``previous``: "full_pass", "checker" and "deep_pass".
     """
     folder = Path(folder)
     record = read_record(folder)
     files = record["files"]
-    units = read_table(folder, files["units"], [UNIT_ID, "state"])
+    units = read_table(folder, files["units"], [UNIT_ID, "uid", "unit_kind", "state"])
     requests = read_table(folder, files["checker_requests"])
     deep_questions = deep_question_sets(read_table(folder, files["nodes"]),
                                         read_table(folder, files["deepest_entries"]), settings)
     return {
         "record": record,
         "uids": set(read_table(folder, files["orgs"], ["uid"])["uid"]),
+        "uids_with_lines": set(units.loc[units["unit_kind"] == "line of work", "uid"]),
         "unit_ids": set(units[UNIT_ID]),
         "full_pass": {"units": units, "scores": read_table(folder, files["scores"]),
                       "question_sets": json.loads((folder / QUESTIONS_FILE).read_text())},

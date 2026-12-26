@@ -3,7 +3,8 @@
 Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. Built so far:
 `paid_steps.py` (step 1 of the build order, VIB-295); `settings.py`, `taxonomy.py` and `inputs.py` (step 2,
 VIB-291); `match_rules.py` and `export.py` (step 3, VIB-292); `jev_scoring.py` (VIB-291) and
-`band_checker.py` (VIB-292), step 4; `run_mapping.py` and `run_record.py` (step 5, VIB-296). No project uses
+`band_checker.py` (VIB-292), step 4; `run_mapping.py`, `run_record.py` and `extraction.py`
+(step 5, VIB-296). No project uses
 them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
 shared, what each taxonomy sets, what a run records, and what was checked first.
 
@@ -55,6 +56,7 @@ A new folder, `vdl_tools/shared_tools/taxonomy_mapping/engine/`, with flat modul
 | `match_rules.py` | Score matrix, plain cutoff rule, three-zone rule | `rule_search.py`, `tuning_report.py` | VIB-292 |
 | `band_checker.py` | Build, send and read the checker's calls | `band_checker.py` (the `full` stage) | VIB-292 |
 | `export.py` | Paths, stopped lines, funding split, dashboard files | `export_full.py` | VIB-292 |
+| `extraction.py` | Extract new organizations' lines of work (paid) | Drawdown `extract_activities_v2.py` | VIB-296 |
 | `run_mapping.py` | The entry point | new | VIB-296 |
 | `run_record.py` | The run record, and reading an earlier run | new | VIB-296 |
 | `reports/` | Page style, Reports 1, 3 and 4, the comparison | the report scripts | VIB-294, VIB-286 |
@@ -242,12 +244,36 @@ workbook, starting from the 16 December run, with any call set to stop the check
 For taxonomies whose deep pass covers matched parents only, the parents come from the match rule before stopped
 lines are moved down. On Drawdown's stored run that gives exactly the 24,631 requests it made.
 
-- **The activity extraction is not started here.** VIB-296 lists it as a step of the entry point. `run_mapping`
-  reads a published extraction run instead, so new organizations have to be extracted first. Without that, they
-  are mapped on their description alone.
 - **A real paid update has not been run.** The call path is covered by the helper's tests only.
 - **For step 6:** the reports read `run.json` in the run's folder, not in `export/`. The number of checker calls is
   in `steps.checker.answers_from`, and the export's counts are under `export`.
+
+### The activity extraction in an update run
+
+`run_mapping` starts from the previous run's extraction, or the one it is given. It reads only organizations that are
+in neither the previous run nor that extraction, and saves the combined extraction in the run's folder, for the next
+run to start from.
+
+- **Which text:** the website's stored text; the description if there is none. A website that gives no lines of
+  work, or shows another organization, is replaced by the description.
+- **Website text** is built by `shared_tools/activity_extraction/website_text.py`, from the page cache and the
+  overlay of recovered pages. It is One Earth's code, moved and shortened: same text for all 599 websites compared.
+- **It doesn't scrape.** New organizations' websites must be scraped first; the run prints how many have no stored
+  text. Those are read from their description, or not at all.
+- **Organizations of the previous run are not read again**, even if their website has changed since.
+- **It stops** if the starting extraction used another prompt or model, or lacks organizations that had lines of
+  work in the previous run.
+- **The second text has its own id in the cache.** Drawdown's script used the same id for both, so the description's
+  answer replaced the website's: none of the 52 first answers of its December run is left there. The run's stored
+  files have them.
+- **One difference from December.** Any stored website text is read first. In December, 28 of 600 organizations
+  were read from their description though they have website text now. Why was not checked case by case. Such an
+  organization costs a second call only if its website gives nothing usable.
+
+Checked 2026-12-26, no paid calls. 568 organizations were taken out of both the December run and its extraction.
+The engine built their texts and found all 568 answers in the cache. The combined extraction has the same 16,888
+and 74,603 rows as December's, equal in every column but the run's own ids, and all 9 export files are identical.
+The quote is 11% above the real cost on 1,500 answers it was not fitted on.
 
 ## Decisions (Eric, 2026-12-26)
 

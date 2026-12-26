@@ -4,15 +4,18 @@ Map organizations onto a taxonomy: the entry point
 
 ``run_mapping`` takes a table of organizations and gives their mapping and funding split. It runs:
 
-1. the inputs: the organizations' lines of work, from a published activity extraction, and descriptions;
-2. Jev's full pass, the band checker and Jev's deep pass (each paid, with a quote and an approved cap);
-3. the export and the run record.
+1. the activity extraction of organizations that are new since the previous run (extraction.py);
+2. the inputs: every organization's lines of work, and descriptions;
+3. Jev's full pass, the band checker and Jev's deep pass;
+4. the export and the run record.
+
+The extraction and the three passes of step 3 are paid, each with a quote and an approved cap.
 
 Only the **update** run is built: new organizations or new text, same taxonomy, same method. It starts from
 the previous run and pays only for what neither that run nor the prompt cache has answered. The other two
 run kinds stop with a message until the tuning code is here (phase C).
 
-It does not run the activity extraction. Extract new organizations first, or they have only a description.
+It does not scrape. Scrape new organizations' websites first, or they are read from their description.
 
 A project calls it from a short script of its own, first without ``run=True``: that makes no calls. If
 everything is answered already, it finishes the run; otherwise it prints the quotes.
@@ -26,6 +29,11 @@ import pandas as pd
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine.band_checker import REQUEST_PREFIX, run_checker
 from vdl_tools.shared_tools.taxonomy_mapping.engine.export import build_export, write_export
+from vdl_tools.shared_tools.taxonomy_mapping.engine.extraction import (
+    EXTRACTION_FOLDER,
+    OVERLAY_URI,
+    extract_new_organizations,
+)
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import UNIT_ID, build_inputs, read_extraction
 from vdl_tools.shared_tools.taxonomy_mapping.engine.jev_scoring import deep_pass, deep_pass_parents, full_pass
 from vdl_tools.shared_tools.taxonomy_mapping.engine.match_rules import (
@@ -34,7 +42,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.match_rules import (
     score_matrix,
     three_zone_rule,
 )
-from vdl_tools.shared_tools.taxonomy_mapping.engine.paid_steps import MAX_ERRORS
+from vdl_tools.shared_tools.taxonomy_mapping.engine.paid_steps import MAX_ERRORS, stop_if_unfinished
 from vdl_tools.shared_tools.taxonomy_mapping.engine.run_record import (
     QUESTIONS_FILE,
     RECORD_FILE,
@@ -53,15 +61,25 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.taxonomy import (
 )
 
 RUN_KINDS = ("update", "improve", "first")
-PAID_STEPS = ("full_pass", "checker", "deep_pass")
+PAID_STEPS = ("extraction", "full_pass", "checker", "deep_pass")
 EXPORT_FOLDER = "export"
 
 
-def stop_if_unfinished(step: str, not_answered: pd.DataFrame) -> None:
-    """Stop when requests failed that another try could still answer."""
-    n_again = int((not_answered["n_errors"] < MAX_ERRORS).sum())
-    if n_again:
-        raise RuntimeError(f"{step}: {n_again:,} requests failed. Run again to retry them; answers so far are kept.")
+def current_extraction(extraction_uri: str | None, previous: dict, folder: Path) -> str:
+    """The extraction to read: this run's own if it has finished one, else the one given, else the previous run's."""
+    own = folder / EXTRACTION_FOLDER
+    if (own / RECORD_FILE).exists():
+        return str(own.resolve())
+    return extraction_uri or previous["record"]["extraction"]
+
+
+def stop_if_lines_are_gone(pool_uids: pd.Series, extracted_uids: set[str], previous: dict) -> None:
+    """Stop when organizations had lines of work in the previous run and are not in the extraction."""
+    gone = previous["uids_with_lines"] & set(pool_uids) - extracted_uids
+    if gone:
+        raise ValueError(f"{len(gone):,} organizations had lines of work in the previous run but are not in this "
+                         f"extraction, first ones: {sorted(gone)[:5]}. Leave extraction_uri out to use the previous "
+                         "run's extraction.")
 
 
 def matched_entries(units: pd.DataFrame, nodes: pd.DataFrame, scores: pd.DataFrame, checks: pd.DataFrame,
@@ -78,24 +96,27 @@ def step_record(step: str, result: dict, folder: Path) -> dict:
             "spent_usd": paid["spent_usd"], "answers_from": result["counts"]}
 
 
-def run_mapping(pool: pd.DataFrame, extraction_uri: str, taxonomy_file: Path, settings: MappingSettings,
+def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: Path, settings: MappingSettings,
                 folder: Path, previous_folder: Path, caps_usd: dict[str, float] | None = None, run: bool = False,
-                run_kind: str = "update", run_name: str | None = None) -> dict | None:
+                run_kind: str = "update", run_name: str | None = None, website_exclusions: Path | None = None,
+                website_overlay: str = OVERLAY_URI) -> dict | None:
     """
     Map a table of organizations and write the run's folder.
 
     Parameters:
         pool: One row per organization, with the columns in inputs.POOL_COLUMNS.
-        extraction_uri: The published activity extraction run that has the organizations' lines of work.
+        extraction_uri: The activity extraction to start from. None: the one the previous run ended with.
         taxonomy_file: The taxonomy workbook.
         settings: The taxonomy's settings, with its adopted method.
         folder: This run's own new folder.
         previous_folder: The run this one updates. Nothing in it is changed.
-        caps_usd: The most each paid step may cost, as approved: "full_pass", "checker", "deep_pass". A step that
-            is not named is not approved.
+        caps_usd: The most each paid step may cost, as approved: "extraction", "full_pass", "checker",
+            "deep_pass". A step that is not named is not approved.
         run: False makes no calls.
         run_kind: "update". The others are not built yet.
         run_name: The name shown as the source in the dashboard's evidence. The folder's name if not given.
+        website_exclusions: A csv of recorded websites that aren't the organization's (uid, website_usable).
+        website_overlay: The file of website pages recovered outside the page cache.
 
     Returns:
         The export's tables (export.build_export), or None when there are calls to pay for and run is False.
@@ -121,7 +142,24 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str, taxonomy_file: Path, se
     stop_if_method_changed(previous["record"]["method"], method)
 
     # the organizations and their texts
-    orgs, units = build_inputs(pool, *read_extraction(extraction_uri))
+    extraction_uri = current_extraction(extraction_uri, previous, folder)
+    extraction = read_extraction(extraction_uri)
+    pool = pool.assign(uid=pool["uid"].astype(str))
+    extracted = set(extraction[0]["uid"].astype(str))
+    stop_if_lines_are_gone(pool["uid"], extracted, previous)
+
+    # read the organizations that are new. One of the previous run without lines of work had nothing to read
+    tried = extracted | set(extraction[2]["uid"].astype(str)) | previous["uids"]
+    new_orgs = pool.loc[~pool["uid"].isin(tried), ["uid", "Organization", "Website", "Description"]]
+    if len(new_orgs):
+        added = extract_new_organizations(new_orgs, extraction_uri, extraction, folder, caps.get("extraction"), run,
+                                          website_exclusions, website_overlay)
+        if added is None:
+            print("The other steps can be quoted once the extraction is done.")
+            return None
+        extraction_uri = current_extraction(None, previous, folder)
+        extraction = read_extraction(extraction_uri)
+    orgs, units = build_inputs(pool, *extraction)
     n_new_orgs = int((~orgs["uid"].isin(previous["uids"])).sum())
     n_new_texts = int((~units[UNIT_ID].isin(previous["unit_ids"])).sum())
     print(f"{len(orgs):,} organizations ({n_new_orgs:,} not in the previous run), "
@@ -174,6 +212,12 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str, taxonomy_file: Path, se
     failed_texts = checked["not_answered"]["given_id"].str.removeprefix(REQUEST_PREFIX)
     unanswered = checks[~checks["answered"]]
     results = {"full_pass": scored, "checker": checked, "deep_pass": deep}
+    steps = {step: step_record(step, result, folder) for step, result in results.items()}
+    calls_failed = {step: len(result["not_answered"]) for step, result in results.items()}
+    own_extraction = folder / EXTRACTION_FOLDER / RECORD_FILE
+    if own_extraction.exists():
+        steps["extraction"] = json.loads(own_extraction.read_text())
+        calls_failed["extraction"] = steps["extraction"]["answers_from"]["not answered"]
     record = {
         "run": run_name, "run_kind": run_kind, "run_date": date.today().isoformat(),
         "previous_run": str(previous_folder.resolve()), "extraction": extraction_uri,
@@ -181,8 +225,7 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str, taxonomy_file: Path, se
         "organizations_not_in_previous_run": n_new_orgs, "texts_not_in_previous_run": n_new_texts,
         # an update run labels nothing: its precision and recall are still the ones measured on these
         "label_runs": previous["record"]["label_runs"],
-        "method": method, "steps": {step: step_record(step, results[step], folder) for step in PAID_STEPS},
-        "calls_failed": {step: len(results[step]["not_answered"]) for step in PAID_STEPS},
+        "method": method, "steps": steps, "calls_failed": calls_failed,
         "entries_the_checker_left_out": int((~unanswered[UNIT_ID].isin(failed_texts)).sum()),
         "export": summary, "files": TABLE_FILES,
     }

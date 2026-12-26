@@ -188,7 +188,7 @@ and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#bui
 | 2. Settings, taxonomy and inputs | VIB-291 | built |
 | 3. Match rule and export | VIB-292 | built |
 | 4. Jev passes and band checker | VIB-291, VIB-292 | built |
-| 5. Entry point and run record | VIB-296 | built, except starting the activity extraction |
+| 5. Entry point and run record | VIB-296 | built |
 | 6. Reports 1, 3 and 4, with the comparison | VIB-294, VIB-286 | to do |
 | 7. One Earth switches over and its own copies are deleted | VIB-297 | to do |
 
