@@ -1,7 +1,8 @@
 # Taxonomy mapping engine: design note (VIB-290)
 
 Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. Built so far:
-`paid_steps.py` (VIB-295), not yet used by any step. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
+`paid_steps.py` (VIB-295), and `settings.py`, `taxonomy.py` and `inputs.py` (step 2 of the build order,
+VIB-291). No project uses them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
 shared, what each taxonomy sets, what a run records, and what was checked first.
 
 ## Summary
@@ -83,6 +84,11 @@ decision log, its hand-made report lists, and short scripts that open in PyCharm
 | Export | count per text, stopped-line cutoff, file names, extra columns, "(other)" labels | 1 each; 0.2 | 1 each; 0.2; adds three Solution columns |
 | Reports | label runs, runs to compare, hand-made lists, page links | its own | its own |
 | Spending | approved cap per paid step, with the date | its own | its own |
+
+`MappingSettings` holds the first five groups so far; the rest are added with the steps that use them. The
+workbook's path is passed to the loader, not kept in the settings. The children choice covers one level
+today: the deepest entries in the question of the level above. "Complete list" is accepted as a choice, but
+its wording for Jev isn't written, so building those questions stops with a message.
 
 Two things this table shows:
 
@@ -173,6 +179,11 @@ Where a text stops at a Cluster, Drawdown's `prob` can hold the score of a Solut
 One Earth's holds the Cluster's own score. Paths and funding should not be affected. This comes from
 reading the code and has not been measured. VIB-306 asks for an exact match, so it needs a decision
 then.
+
+**Step 2, checked 2026-12-26 (no paid calls).** The engine's nodes, Sub-Terms, question set, organizations
+and texts equal the stored 16 December files exactly: values, types and order. With Drawdown's settings,
+its 27 November workbook gives the same 170 entries, 1,516 Activities and 3 question sets as Drawdown's own
+code. Drawdown's organizations and texts were not tried; it still builds them its own way (phase B).
 
 ## Decisions (Eric, 2026-12-26)
 
