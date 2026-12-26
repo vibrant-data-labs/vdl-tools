@@ -6,7 +6,8 @@ Extraction, the Jev passes, the labeller and the checker all pay per call. Each 
 calls to ``run_paid_step``, which:
 
 1. looks every request up in the prompt cache, and quotes only what is not answered yet;
-2. stops there unless given ``run=True`` (when nothing is left to pay for, it returns the answers);
+2. stops there unless given ``run=True`` (when nothing is left to pay for, it returns the answers). A step
+   under $1 needs neither ``run=True`` nor an approved cap: it runs at once, with a cap of $1;
 3. stops before any call if earlier spending plus the quote is above the approved cap;
 4. makes the calls in batches, and stops before a batch that would take the real cost past the cap;
 5. lists what still has no answer, and writes ``paid_<step>.json`` in the run's folder.
@@ -34,6 +35,8 @@ PRICES = {
     # Vercel gateway, read 2026-11-14 and 15 (https://ai-gateway.vercel.sh/v1/models)
     "anthropic/claude-opus-5.5": {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00},
     "anthropic/claude-sonnet-5.5": {"input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50},
+    # prompts under 100,000 tokens only
+    "anthropic/claude-haiku-5.5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
     "openai/gpt-5.6-sol": {"input": 4.00, "output": 20.00, "cache_read": 0.40, "cache_write": 5.00},
     # Baseten, re-checked 2026-12-13 (drawdown/jev/extract_activities_v2.py)
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": {"input": 0.30, "output": 1.20, "cache_read": 0.007, "cache_write": 0.30},
@@ -47,6 +50,9 @@ MAX_ERRORS = 3
 
 # Requests per batch. The real cost is checked against the cap between batches.
 BATCH_SIZE = 200
+
+# A step that costs less than this in all runs without approval (Eric, 2026-12-26)
+SMALL_STEP_USD = 1.00
 
 # Requests per cache lookup, so one database query never holds a whole run's texts.
 LOOKUP_SIZE = 5000
@@ -147,6 +153,11 @@ def spent_since(answers: dict[str, dict], started_at: datetime, price: dict) -> 
 # The cap
 # ---------------------------------------------------------------------------
 
+def is_small(quote_usd: float, spent_usd: float, cap_usd: float | None) -> bool:
+    """Whether a step may run without approval: no cap was given, and it costs less than SMALL_STEP_USD in all."""
+    return cap_usd is None and spent_usd + quote_usd < SMALL_STEP_USD
+
+
 def stop_unless_approved(step: str, quote_usd: float, spent_usd: float, cap_usd: float | None,
                          margin: float) -> None:
     """Stop unless a cap is approved, and what was spent plus the quote (times ``margin``) fits it."""
@@ -186,9 +197,10 @@ def run_paid_step(step: str, groups: list[RequestGroup], price: dict, cap_usd: f
         step: Short name, used in messages and in the record's file name (paid_<step>.json).
         groups: The step's requests, one RequestGroup per prompt cache. The cap covers all of them.
         price: The model's entry in PRICES.
-        cap_usd: The most this step may cost over all its tries, as approved. None means not approved.
+        cap_usd: The most this step may cost over all its tries, as approved. None means not approved: only a
+            step under SMALL_STEP_USD runs. With a cap, ``run`` decides, so a cap of 0 only quotes.
         folder: This run's own folder, where the record is written.
-        run: False prints the quote and makes no calls.
+        run: False prints the quote and makes no calls, except for a small step without a cap.
         margin: The quote times this must fit the cap.
         max_workers: Calls in flight at once.
         batch_size: Calls between two checks of the real cost.
@@ -197,7 +209,7 @@ def run_paid_step(step: str, groups: list[RequestGroup], price: dict, cap_usd: f
             read nothing from the model's prompt cache, since every later call would pay full price.
 
     Returns:
-        None if there are calls to pay for and run is False. Otherwise a dict with:
+        None if it only quoted. Otherwise a dict with:
         "answers": one dict per group, given_id -> response (needed_fields);
         "failed": DataFrame of the requests with no answer (group, given_id, n_errors);
         "n_from_cache" and "n_new": how many answers were stored already, and how many this try paid for;
@@ -226,6 +238,11 @@ def run_paid_step(step: str, groups: list[RequestGroup], price: dict, cap_usd: f
         started_at = datetime.fromisoformat(record["tries"][0]["started_at"])
         in_cache = sum(spent_since(found, started_at, price) for found in answers)
         spent_usd = max(in_cache, record["spent_usd"])
+
+    # a small step needs no approval; its quote needs no margin, because the calls stop at the cap
+    if n_to_call and is_small(quote_usd, spent_usd, cap_usd):
+        print(f"\n{step}: under ${SMALL_STEP_USD:,.2f}, so it runs without approval")
+        run, cap_usd, margin = True, SMALL_STEP_USD, 1.0
 
     cap_text = "not approved" if cap_usd is None else f"${cap_usd:,.2f}"
     print(f"\n{step}: {n_requests:,} requests, {n_found:,} already answered, {n_to_call:,} to call"

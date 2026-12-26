@@ -5,8 +5,15 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
+from vdl_tools.shared_tools.taxonomy_mapping.engine import paid_steps
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import EXPORT_TABLES, MappingSettings
 from vdl_tools.shared_tools.taxonomy_mapping.engine.taxonomy import load_deepest, load_nodes
+
+
+@pytest.fixture(autouse=True)
+def every_step_needs_approval(monkeypatch):
+    """The tests' quotes are all tiny. Without this, each would run as a step too small to need approval."""
+    monkeypatch.setattr(paid_steps, "SMALL_STEP_USD", 0)
 
 
 @pytest.fixture

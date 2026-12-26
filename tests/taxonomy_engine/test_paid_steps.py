@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from vdl_tools.shared_tools.taxonomy_mapping.engine import paid_steps
 from vdl_tools.shared_tools.taxonomy_mapping.engine.paid_steps import (
     MAX_ERRORS,
     PRICES,
@@ -105,6 +106,37 @@ def test_a_repeated_id_is_refused(tmp_path):
     with pytest.raises(ValueError, match="appears twice"):
         step([repeated], tmp_path, cap=10)
     assert cache.called == []
+
+
+# ---------------------------------------------------------------------------
+# Steps under $1 run without approval
+# ---------------------------------------------------------------------------
+
+def test_only_a_step_under_a_dollar_runs_without_approval(tmp_path, monkeypatch):
+    monkeypatch.setattr(paid_steps, "SMALL_STEP_USD", 1.0)
+    small = FakeCache(usd=0.25)
+    result = step([group(small, 3, quoted=0.25)], tmp_path / "small", cap=None, run=False, margin=1.5)
+    assert len(result["answers"][0]) == 3 and result["record"]["cap_usd"] == 1
+
+    # exactly $1 is not under $1
+    large = FakeCache(usd=0.25)
+    assert step([group(large, 4, quoted=0.25)], tmp_path / "large", cap=None, run=False) is None
+    with pytest.raises(ValueError, match="no approved cap"):
+        step([group(large, 4, quoted=0.25)], tmp_path / "large", cap=None)
+    # a cap of 0 keeps a small step from running
+    assert step([group(large, 1, quoted=0.25)], tmp_path / "large", cap=0, run=False) is None
+    assert large.called == []
+
+
+def test_a_small_step_stops_at_a_dollar_and_then_needs_approval(tmp_path, monkeypatch):
+    monkeypatch.setattr(paid_steps, "SMALL_STEP_USD", 1.0)
+    cache = FakeCache(usd=0.4)      # quoted at $0.10 a call, really $0.40
+    with pytest.raises(RuntimeError, match="would pass the"):
+        step([group(cache, 6, quoted=0.1)], tmp_path, cap=None, run=False)
+    assert len(cache.called) == 2
+    # what is left is quoted at $0.40, but $0.80 is spent already
+    assert step([group(cache, 6, quoted=0.1)], tmp_path, cap=None, run=False) is None
+    assert len(cache.called) == 2
 
 
 # ---------------------------------------------------------------------------

@@ -7,9 +7,11 @@ Map organizations onto a taxonomy: the entry point
 1. the activity extraction of organizations that are new since the previous run (extraction.py);
 2. the inputs: every organization's lines of work, and descriptions;
 3. Jev's full pass, the band checker and Jev's deep pass;
-4. the export and the run record.
+4. the export and the run record;
+5. the topics that Report 4 uses (reports/subject_topics.py).
 
-The extraction and the three passes of step 3 are paid, each with a quote and an approved cap.
+The extraction, the three passes of step 3 and the topics are paid, each with a quote. A step under $1 runs
+without approval; any other needs an approved cap.
 
 Only the **update** run is built: new organizations or new text, same taxonomy, same method. It starts from
 the previous run and pays only for what neither that run nor the prompt cache has answered. The other two
@@ -17,8 +19,8 @@ run kinds stop with a message until the tuning code is here (phase C).
 
 It does not scrape. Scrape new organizations' websites first, or they are read from their description.
 
-A project calls it from a short script of its own, first without ``run=True``: that makes no calls. If
-everything is answered already, it finishes the run; otherwise it prints the quotes.
+A project calls it from a short script of its own, first without ``run=True``: that pays only for steps under
+$1. If nothing larger is left to pay for, it finishes the run; otherwise it prints the quotes.
 """
 
 import json
@@ -43,6 +45,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.match_rules import (
     three_zone_rule,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.paid_steps import MAX_ERRORS, stop_if_unfinished
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.subject_topics import make_topics
 from vdl_tools.shared_tools.taxonomy_mapping.engine.run_record import (
     QUESTIONS_FILE,
     RECORD_FILE,
@@ -61,7 +64,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.taxonomy import (
 )
 
 RUN_KINDS = ("update", "improve", "first")
-PAID_STEPS = ("extraction", "full_pass", "checker", "deep_pass")
+PAID_STEPS = ("extraction", "full_pass", "checker", "deep_pass", "subject_topics")
 EXPORT_FOLDER = "export"
 
 
@@ -111,8 +114,9 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
         folder: This run's own new folder.
         previous_folder: The run this one updates. Nothing in it is changed.
         caps_usd: The most each paid step may cost, as approved: "extraction", "full_pass", "checker",
-            "deep_pass". A step that is not named is not approved.
-        run: False makes no calls.
+            "deep_pass", "subject_topics". A step that is not named runs only if it is under $1. Naming a
+            step with 0 keeps it from running at all.
+        run: False makes no calls for a step of $1 or more, or for one with a cap.
         run_kind: "update". The others are not built yet.
         run_name: The name shown as the source in the dashboard's evidence. The folder's name if not given.
         website_exclusions: A csv of recorded websites that aren't the organization's (uid, website_usable).
@@ -232,4 +236,9 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
     # written last: a folder without it is an unfinished run
     (folder / RECORD_FILE).write_text(json.dumps(record, indent=2))
     print(f"Run finished: {folder / RECORD_FILE}")
+
+    # the topics read the finished run. Without them the run still stands, so an unapproved quote doesn't stop it
+    topics_cap = caps.get("subject_topics")
+    if not make_topics(folder, settings, topics_cap, run and topics_cap is not None):
+        print("Report 4 will count subjects as written until make_topics is run with an approved cap.")
     return tables

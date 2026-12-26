@@ -107,7 +107,7 @@ def add_record(earlier, settings, workbook):
         nodes = load_nodes(workbook, settings)
         questions = build_question_sets(add_question_text(nodes, settings), settings)
         return run_record.record_earlier_run(earlier, FILES, questions, workbook, settings, "earlier", "2026-12-16",
-                                             "extraction 1", {"test": "sample 1"})
+                                             "extraction 1", {"test": {"labels_folder": "labels", "measured_on": "earlier"}})
 
     return add
 
@@ -116,6 +116,7 @@ def add_record(earlier, settings, workbook):
 def update(monkeypatch, tmp_path, settings, workbook, earlier, add_record):
     """Run an update after ``earlier``, for {uid: activity}; ``absent`` request ids have no answer."""
     add_record()
+    topics_asked = []
 
     def run(activities, absent=(), settings=settings, folder="new", read=None, **kwargs):
         pool, extraction = organizations(activities)
@@ -126,9 +127,20 @@ def update(monkeypatch, tmp_path, settings, workbook, earlier, add_record):
             lambda text: jev_answer(questions, text), absent))
         monkeypatch.setattr(band_checker, "checker_cache",
                             lambda *args: AnsweringCache(lambda text: CHECKER_YES, absent))
+        monkeypatch.setattr(run_mapping, "make_topics", lambda *args: topics_asked.append(args) or True)
         return run_mapping.run_mapping(pool, "extraction 2", workbook, settings, tmp_path / folder, earlier, **kwargs)
 
+    run.topics_asked = topics_asked
     return run
+
+
+def test_an_update_ends_with_the_topics(update, tmp_path, settings):
+    update({"a": "Plants oaks"})
+    # no cap: make_topics itself runs only if it is small, and a larger quote doesn't stop the finished run
+    update({"a": "Plants oaks"}, folder="unapproved", run=True)
+    update({"a": "Plants oaks"}, folder="approved", run=True, caps_usd={"subject_topics": 2})
+    assert update.topics_asked == [(tmp_path / "new", settings, None, False), (tmp_path / "unapproved", settings, None, False),
+                                   (tmp_path / "approved", settings, 2, True)]
 
 
 def test_a_new_organization_joins_the_earlier_ones(update, tmp_path, earlier):
@@ -141,7 +153,7 @@ def test_a_new_organization_joins_the_earlier_ones(update, tmp_path, earlier):
                                                             "not answered": 0}
     # b has nothing in the band, so the checker had only a's request, which was stored
     assert record["steps"]["checker"]["answers_from"]["stored files"] == 1
-    assert record["label_runs"] == {"test": "sample 1"}
+    assert record["label_runs"] == {"test": {"labels_folder": "labels", "measured_on": "earlier"}}
     assert (tmp_path / "new/export/funding.parquet").exists()
 
 

@@ -159,7 +159,8 @@ links to that folder, not in the folder itself; that is part of step 7.
 One helper for every paid step (VIB-295):
 
 1. Count what is already answered, and quote only the rest.
-2. Print the quote. Stop there unless `--run` is given.
+2. Print the quote. **Under $1, earlier tries included, the step runs without approval, with a cap of $1** (Eric,
+   2026-12-26). Otherwise stop there unless `--run` is given. A cap of 0 keeps a small step from running.
 3. Stop if the quote plus what earlier tries spent is above the approved cap.
 4. Make the calls in batches, retrying failed ones up to 3 times over reruns. Stop before a batch that
    would take the real cost past the cap, or after a batch where no call was answered (an outage).
@@ -274,6 +275,167 @@ Checked 2026-12-26, no paid calls. 568 organizations were taken out of both the 
 The engine built their texts and found all 568 answers in the cache. The combined extraction has the same 16,888
 and 74,603 rows as December's, equal in every column but the run's own ids, and all 9 export files are identical.
 The quote is 11% above the real cost on 1,500 answers it was not fitted on.
+
+## Step 6 plan: Reports 1, 3 and 4 (drafted 2026-12-26, not built)
+
+**The split.** The calculations, charts and page sections become shared. One Earth keeps its lists, links and any
+sentence about its own history. The scripts already read level names and most project names from settings, so most
+of the text can move as it is.
+
+### What was checked first (no paid calls)
+
+One Earth's own scripts were run again, writing to a temporary folder:
+
+| Page | Compared with the stored 16 December page |
+| -- | -- |
+| Report 1 | Same, except the "Back to the progress page" link, which the stored page doesn't have |
+| Report 3 | Same |
+| Report 4, and its list of organizations to find better text for | Same |
+| Progress page | Same |
+
+So a line-for-line check is possible. Report 1 is checked without that link. Reports 3 and 4 also print their own
+run time and the name of the script that wrote them, so those two parts of the last line are left out of the check.
+
+A run made by the engine has every table and column these reports read. Three things have to come from elsewhere:
+
+- **The test sample's labels.** `label_runs` in `run.json` gives, for the `test` sample, the labels' folder
+  (`labels_folder`) and the run they were measured on (`measured_on`). An update run copies it.
+- **What the checker cost in all** ($349.83). The engine records what each run spent, which is $0 in an update run
+  that finds every answer. The 16 December run's own record has no costs yet, so step 7 has to add them.
+- **The topics** Report 4 groups subjects into. These come from a small paid step (below).
+
+The separate test-sample export isn't needed. Its 1,618 rows are the full export's rows for the same 400
+organizations.
+
+### What is shared and what stays
+
+| Part | Shared, in `engine/reports/` | Stays with One Earth |
+| -- | -- | -- |
+| All pages | Page style, charts with hover text, foldable rows, the "not final" notice | The progress page's address |
+| Report 1 | Text sources, what would add website text, websites that aren't the organization's own | Taxonomy version as the page words it; who paid for the extraction |
+| Report 3, where the mapping stands | Precision and recall with ranges, depth, taxonomy reach, accuracy by Pillar and by kind of text, reasons for mistakes, limits | Which label runs and which earlier checker run to read |
+| Report 3, what the checker adds | All of it | Nothing |
+| Report 3, compared with the dashboard | Measures, charts, and the counts of dropped names | Where the dashboard's mapping is read from, how it was made, its renamed entries, and the notes on Cross-Cutting and the May definitions |
+| Report 4 | Where the mapping stops and why, missing and too-narrow Solutions, overlaps, vague text, ranked suggestions | Questions for the taxonomy's owner, hand-written notes, label colors of the Pillars, what the mapping and its organizations are called |
+| Topics for Report 4 | Grouping, naming, quote | The approved cap |
+| Progress page | The eight stages, diagram and cards | `stages.csv`, `decisions.csv`, report addresses, extra links, opening note |
+
+**Cutoffs stay the same for everyone.** Both projects set 15 numbers for Report 4, and 14 are equal; so are Report 3's
+three. They stay as constants at the top of the shared module. The other one is how many Sub-Pillars or Clusters a
+chart shows (One Earth 15, Drawdown 12); it becomes a setting. So do One Earth's two rules that leave out work
+another Solution already covers, which Drawdown's report doesn't have.
+
+**One list per run instead of four.** Today each report has its own list of runs, repeating the folder, checker
+version and label run. Those now come from `run.json`. One Earth keeps one plain dictionary per run, for what a
+person writes. Only what holds for every run of a taxonomy goes into `MappingSettings`: the label colors, the
+chart's length and the two Report 4 rules.
+
+**Not in step 6:** Reports 0 and 2 (VIB-307, phase C); Drawdown's own parts, such as labels pooled from two runs and
+its page of model instructions (VIB-306, phase B); the review of what the reports should say (VIB-284, phase B).
+
+### Modules
+
+| Module | Holds | From |
+| -- | -- | -- |
+| `reports/page_style.py` | Style, charts as SVG, hover text, foldable rows | `page_style.py`; the foldable rows from `taxonomy_review_report.py` |
+| `reports/measures.py` | Test-sample labels, precision and recall with ranges, depth, reach | `quality_report.py`, `rule_search.py` |
+| `reports/error_groups.py` | Why mistakes happen | `error_groups.py` |
+| `reports/inputs_report.py` | Report 1 | `inputs_report.py` |
+| `reports/quality_report.py` | Report 3 | `quality_report.py` |
+| `reports/quality_headline.py` | The top of Report 3: large numbers, accuracy, coverage, main reasons for mistakes | new (6f) |
+| `reports/quality_charts.py` | The charts of Report 3's folded sections | `quality_report.py` |
+| `reports/comparison.py` | Reading a run; the comparisons with the previous run and with an earlier mapping | the dashboard section of `quality_report.py`; the first is new |
+| `reports/improvement_report.py`, `reports/improvement_charts.py` | Report 4 | `improvement_report.py` |
+| `reports/stopped_work.py` | Texts that stop above the checked level, for Report 4 and the topics | `improvement_report.py` |
+| `reports/subject_topics.py` | Topics (paid) | `subject_topics.py` |
+| `reports/progress_page.py` | Progress page | `overview_page.py` |
+
+The match rule isn't copied: the reports use `match_rules.py`. The `main` functions of Report 3 (about 900 lines) and
+Report 4 (about 770) are cut into one function per section, without changing a measure. Each project keeps a short
+script per report that opens in PyCharm and runs with ▶.
+
+### Order of work and results
+
+All parts were built on 2026-12-26 with no paid calls, and compared with One Earth's stored 16 December pages.
+
+| Part | Result |
+| -- | -- |
+| 6a. Page style and Report 1 | Same page, except the parts changed on purpose (below) |
+| 6b. Measures, error groups and Report 3, with the dashboard comparison | Same numbers and text; chart coordinates equal to four decimals |
+| 6c. The comparison with the previous run (VIB-286) | A run with no new organizations shows no change. The 2,000-organization run lists the other 14,868 as missing from its data. A run with 600 new ones counts them apart. A made-up run with 40 organizations renamed and 300 path rows removed shows 640 new, 40 missing and 101 changed |
+| 6d. Topics and Report 4 | Same page from the stored topics, and an identical list of 574 organizations |
+| 6e. Progress page | Same page |
+| 6f. Report 3's simpler layout | Same numbers as the approved mock-up; the page no longer matches the stored one, by design (see below) |
+
+**Changed on purpose.** Every page starts with a standard first line and says which vdl-tools module wrote it, without the
+run time. Report 1's costs come from `run.json`. Report 4 no longer names the mapping ("first mapping") or its
+organizations ("in the shared pool"), and prints "Solutions'" where the stored page shows a piece of code
+(`{CHECKED}s'`).
+
+**The topics differ each time they are made.** The grouping draws random numbers, and One Earth's script doesn't fix
+them. Made again from the same embeddings, only 11 to 48 of the 37 to 73 groups of each of the four largest
+Sub-Pillars came out the same. The engine now fixes the random numbers, so a re-run finds the same groups and pays for no name twice. The
+stored topics can't be made again exactly. Treat a topic's organization count as approximate.
+
+**In an update run**, Report 3 shows the last test's precision and recall with their date, computed from the run
+they were measured on. Coverage, depth and reach are this run's. "What the checker adds" is replaced by the comparison
+with the previous run, which covers all organizations: matched, depth and reach by count and by funding. New
+organizations, and those missing from this data, are counted apart.
+
+**The dashboard comparison needs a fixed copy.** It reads the pool table that climate-landscape's `paths.ini` points to
+today. If that changes, the 16 December page may no longer rebuild. Save the four One Earth columns with the run
+first. The staging-against-live check (`drawdown/jev/dashboard_snapshot.py`, also VIB-286) is a separate small tool
+and can follow 6c.
+
+**The topics step costs about a cent.** The 16 December one cost at most $0.0082 ($0.0017 for embeddings, $0.0065 for
+naming). The naming calls fit the quote-and-cap helper; the embeddings use another cache, so they are only quoted.
+An update run makes the topics at its end, without approval while they cost under $1. If they would cost more, the
+finished run stands, and Report 4 counts subjects as written until the topics are approved. Their cost is in
+`paid_subject_topics.json` and `subject_topics/run.json`, not yet in Report 1's cost table.
+
+### Sentences that were wrong on the pages
+
+One Earth's scripts wrote these whatever the data said. The engine's reports don't:
+
+- **Report 4** said "Jev step 2 has not been run", but it ran on 19 December. It now says that Sub-Terms are not covered.
+- **Report 1** said "No paid step has run". It now gives each step's cost from `run.json`.
+
+### Report 3's layout (6f, approved by Eric 2026-12-26)
+
+The top of the page: the main finding as the title, four large numbers, accuracy at each level, coverage by number and
+by funding, the three main reasons for mistakes with their fixes, and what to know before quoting the numbers.
+Everything else opens on click. The top uses whole numbers; the folded parts keep a decimal.
+
+The words follow the data. "Higher" and "lower" appear only when the 95% range of the change, measured on the same
+organizations, excludes zero.
+
+| Run | Compared with | Title |
+| -- | -- | -- |
+| First mapping, with an earlier one to compare | The earlier mapping, by date | How many more of the right Solutions it finds |
+| First mapping, nothing earlier | Nothing; the large numbers show their 95% range | How many are right and how many are found |
+| Update run | The previous run; accuracy is carried forward, with the test's date | How many organizations changed, are new or are missing |
+
+**Left out**, because the page already said it elsewhere: the second accuracy and coverage charts, the change against the
+dashboard as its own chart, how specific the matches are on the test sample, the checker's effect by Pillar, the list
+of organizations whose Solutions the checker changed, and how each model judged the whole text behind a mistake.
+
+A project that compares with an earlier mapping gives its date and one sentence on the text each mapping read, besides
+what `comparison.compare_with_earlier` already asked for.
+
+### Ideas for simpler reports (for VIB-284; Report 3 is done, the rest isn't decided)
+
+- **Every page:** start with one headline and three or four large numbers, in the same place. Move the word list to
+  one shared page.
+- **Report 1:** keep four facts: the share of organizations with website text, the biggest fixes, wrong websites, cost.
+  The text-source table repeats its chart.
+- **Report 4:** put the ranked table of suggestions first, since it is the result. Merge the two lists of vague text.
+- **Progress page:** fold the longer decision tables.
+
+### Confirmed (Eric, 2026-12-26)
+
+1. The split in the table above, with one list per run.
+2. Rebuild exactly first, and correct the two sentences afterwards.
+3. In an update run, the comparison with the previous run replaces "What the checker adds".
 
 ## Decisions (Eric, 2026-12-26)
 

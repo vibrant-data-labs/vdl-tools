@@ -31,7 +31,7 @@ suggestions), which feeds the next run.
 
 ## The steps
 
-Orange boxes make paid calls; each one prints a quote and stops above an approved cap. Blue
+Orange boxes make paid calls; each one prints a quote, runs by itself under $1, and otherwise needs an approved cap. Blue
 boxes are free (no calls). Diamonds are the project lead's decisions. Green boxes are the
 reports.
 
@@ -173,8 +173,8 @@ checked by running it, not by ticking off ported files.
 
 | Phase | Done when | Issues |
 | -- | -- | -- |
-| **A. Update run works, on One Earth** | An update run with no new organizations rebuilds One Earth's 16 Dec export and Report 3 from vdl-tools with no differences. Report 3 includes the comparison with the previous run. | VIB-301 (PR #273 cleanup), VIB-290 (design note), VIB-295 (quote-and-cap guard), VIB-291 (inputs, full pass, deep pass as is), VIB-292 (checker, export), VIB-296 (run entry point), VIB-286 (standard comparison), VIB-294 (Reports 1, 3, 4), VIB-297 (One Earth onto the engine), VIB-304 (assessment in an update run) |
-| **B. Drawdown on the same engine** | Drawdown's 14 Dec export and Report 3 rebuild exactly, and both repos' own copies are deleted | VIB-306 (Drawdown onto the engine), VIB-284 (fresh-eye review of the reports) |
+| **A. Update run works, on One Earth** | An update run with no new organizations rebuilds One Earth's 16 Dec export from vdl-tools with no differences, and Report 3 with the same numbers (its layout is new). Report 3 includes the comparison with the previous run. | VIB-301 (PR #273 cleanup), VIB-290 (design note), VIB-295 (quote-and-cap guard), VIB-291 (inputs, full pass, deep pass as is), VIB-292 (checker, export), VIB-296 (run entry point), VIB-286 (standard comparison), VIB-294 (Reports 1, 3, 4), VIB-297 (One Earth onto the engine), VIB-304 (assessment in an update run) |
+| **B. Drawdown on the same engine** | Drawdown's 14 Dec export rebuilds exactly, Report 3 has the same numbers, and both repos' own copies are deleted | VIB-306 (Drawdown onto the engine), VIB-284 (fresh-eye review of the reports) |
 | **C. Improve-and-re-tune run works** | An improve run reviews the taxonomy, reuses earlier scores and labels where nothing changed, asks each method choice again, re-tunes, tests once, and ends in the same assessment | VIB-293 (tuning toolkit), VIB-302 (carry labels forward), VIB-203 (taxonomy review), VIB-307 (Reports 0 and 2), VIB-303 (deep-pass strategy), VIB-280 (checker for the deepest level), VIB-281 ("minor" lines of work), VIB-305 (children in a parent's question) |
 | **D. Climate Landscape switches over** | Climate Landscape maps new organizations through the engine, against an agreed bar, and the LLM walk is removed | VIB-289 (the bar), VIB-298 (side-by-side run), VIB-299 (switch-over) |
 | **E. Skill and docs** | A new project can set up a mapping from the skill and a settings file alone | VIB-300 (skill moves to vdl-tools), VIB-231 with VIB-227 to VIB-230 (guidance for new projects), VIB-212 (how lessons get back into the skill) |
@@ -189,7 +189,13 @@ and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#bui
 | 3. Match rule and export | VIB-292 | built |
 | 4. Jev passes and band checker | VIB-291, VIB-292 | built |
 | 5. Entry point and run record | VIB-296 | built |
-| 6. Reports 1, 3 and 4, with the comparison | VIB-294, VIB-286 | to do |
+| 6. Reports 1, 3 and 4, with the comparison | VIB-294, VIB-286 | built |
+| 6a. Page style and Report 1 (inputs) | VIB-294 | built |
+| 6b. Report 3 (mapping quality), with the dashboard comparison | VIB-294, VIB-286 | built |
+| 6c. The comparison with the previous run, in Report 3 | VIB-286 | built |
+| 6d. Topics and Report 4 (improvement suggestions) | VIB-294 | built |
+| 6e. Progress page | VIB-294 | built |
+| 6f. Report 3's simpler layout: headline numbers first, detail on click | VIB-284 | built |
 | 7. One Earth switches over and its own copies are deleted | VIB-297 | to do |
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy

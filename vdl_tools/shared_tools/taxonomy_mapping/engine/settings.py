@@ -4,8 +4,8 @@ The settings of one taxonomy mapping
 
 ``MappingSettings`` holds what differs between taxonomies (One Earth, Drawdown, ...). Each project
 makes one in its own repo and passes it to the engine's functions; the engine never names a level or
-an entry itself. It holds what every step up to the export needs. The settings of the reports are added
-here when they move in; the full list is in docs/TAXONOMY_MAPPING_ENGINE_DESIGN.md.
+an entry itself. What one run says in its own words (notes, page addresses) is not here: the project passes
+it to the reports. The full list is in docs/TAXONOMY_MAPPING_ENGINE_DESIGN.md.
 """
 
 from dataclasses import dataclass, field
@@ -22,6 +22,15 @@ MODELS_ASKED = ("jev", "labeller", "checker")
 # The files an export writes; export.py says what each holds
 EXPORT_TABLES = ("funding", "paths", "text_paths", "orgs", "dashboard_funding", "dashboard_evidence",
                  "dashboard_orgs", "dashboard_flags", "dashboard_taxonomy")
+
+
+# Report 4's instructions for naming a group of similar subjects (reports/subject_topics.py). The answers are
+# stored under this text, so changing it pays for every name again.
+TOPIC_INSTRUCTIONS = """You name groups of similar subjects of organizations' work. All the work in this request
+matches the same category of a climate-solutions taxonomy but none of the narrower solutions under it.
+For each group, give a short plain name in English (2 to 6 words) that covers its subjects, written as a
+topic of work (for example "River and stream cleanups"). Don't judge whether the work belongs in the taxonomy.
+Answer for every group id you are given, and only those."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -100,6 +109,17 @@ class MappingSettings:
     other_suffix: str = " (other)"              # the dashboard's name for a path that stops above the checked level
     dashboard_colors: dict[str, str] = field(default_factory=dict)   # top-level entry -> its color in the dashboard
     export_files: dict[str, str]                # one file name per name in EXPORT_TABLES
+
+    # --- Report 4 (reports/improvement_report.py, reports/subject_topics.py) ---
+    label_colors: dict[str, str] = field(default_factory=dict)   # top-level entry -> color of its labels in charts
+    middle_entries_shown: int = 15              # bars in the "where it stops" chart
+    # Stopped work left out of the likely missing entries, because an existing entry covers it already:
+    # work that matches a checked-level entry elsewhere in the taxonomy,
+    leave_out_placed_elsewhere: bool = True
+    # and work for which the checker named a better existing entry
+    leave_out_better_existing: bool = True
+    # a taxonomy that isn't about climate solutions needs its own wording
+    topic_instructions: str = TOPIC_INSTRUCTIONS
 
     def __post_init__(self):
         if len(self.level_sheets) != 3:

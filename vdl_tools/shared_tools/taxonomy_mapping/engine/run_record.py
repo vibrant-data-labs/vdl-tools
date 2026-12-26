@@ -150,7 +150,7 @@ def requests_table(requests: dict[str, str]) -> pd.DataFrame:
 
 def record_earlier_run(folder: Path, files: dict[str, str], question_sets: dict[str, dict[str, dict]],
                        taxonomy_file: Path | str, settings: MappingSettings, run_name: str, run_date: str,
-                       extraction: str, label_runs: dict | None = None) -> dict:
+                       extraction: str, label_runs: dict | None = None, steps: dict | None = None) -> dict:
     """
     Write the record of a run made before this module existed, so an update run can start from it.
 
@@ -165,7 +165,10 @@ def record_earlier_run(folder: Path, files: dict[str, str], question_sets: dict[
         taxonomy_file: The workbook the run used.
         settings: The settings the run was made with.
         run_name, run_date, extraction: As the run knew them.
-        label_runs: The labelled samples behind the precision and recall its reports show.
+        label_runs: The labelled samples its reports read. "test": {"labels_folder": the labeller's answers,
+            "measured_on": the folder of the run they were compared with}. Optional "working": {"checks": the
+            checker's answers on the working sample}. An update run copies them.
+        steps: What each paid step cost, if known: step -> {"spent_usd", "answers_from"}, as in a run's own record.
     """
     folder = Path(folder)
     for name in (RECORD_FILE, QUESTIONS_FILE, TABLE_FILES["checker_requests"]):
@@ -193,7 +196,7 @@ def record_earlier_run(folder: Path, files: dict[str, str], question_sets: dict[
         "record_added_later": date.today().isoformat(), "previous_run": None, "extraction": extraction,
         "organizations": len(orgs), "texts": len(units), "label_runs": label_runs,
         "method": method_record(taxonomy_file, nodes, deepest_entries, question_sets, settings),
-        "files": {**files, "checker_requests": TABLE_FILES["checker_requests"]},
+        "files": {**files, "checker_requests": TABLE_FILES["checker_requests"]}, "steps": steps or {},
     }
     requests_table(requests).to_parquet(folder / TABLE_FILES["checker_requests"], index=False)
     (folder / QUESTIONS_FILE).write_text(json.dumps(question_sets, indent=1))
