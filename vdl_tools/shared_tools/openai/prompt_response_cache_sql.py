@@ -37,6 +37,10 @@ logger.setLevel(logging.DEBUG)
 from typing import Any, Optional
 
 
+class BulkRequestAborted(RuntimeError):
+    """Abort a bulk run after committing responses that have already completed."""
+
+
 # Why `object()` and not `True`/`False`/`None`?
 #
 # We need to distinguish THREE caller states, not two:
@@ -328,8 +332,9 @@ class PromptResponseCacheSQL():
             so they can be returned from cache on future requests. If False,
             results are returned but not stored (no cache fill). Default is
             True.
-        api_backend : {"openai", "vercel"}, optional
-            Direct OpenAI by default, or Vercel's Responses-compatible API.
+        api_backend : {"openai", "vercel", "baseten"}, optional
+            Direct OpenAI by default, or Vercel's or Baseten's
+            Responses-compatible API.
         model_provider : str, optional
             Preferred serving-provider slug for Vercel (e.g. "bedrock").
             Omit to let Vercel choose. Requires api_backend="vercel".
@@ -360,9 +365,9 @@ class PromptResponseCacheSQL():
         self.store_results = store_results
 
         # OpenAI tokenization and default context limits are not valid for
-        # other providers. Let the gateway enforce the selected model's limits.
+        # other providers. Let the provider enforce the selected model's limits.
         context_window, max_output_tokens = (
-            (None, None) if api_backend == "vercel" else get_context_window(self.model)
+            get_context_window(self.model) if api_backend == "openai" else (None, None)
         )
         if context_window:
             prompt_tokens = get_num_tokens(self.prompt.prompt_str, self.model)
@@ -875,10 +880,17 @@ class PromptResponseCacheSQL():
         -------
         tuple
             (completion or error dict, bool): second element True if an error occurred.
+
+        Raises
+        ------
+        BulkRequestAborted
+            Passed on rather than returned as an error: the whole run has to stop.
         """
         try:
             completion = self.get_completion(prompt_str, text, **kwargs)
             return completion, False
+        except BulkRequestAborted:
+            raise
         except Exception as ex:
             logger.error("Error getting completion: %s", ex)
             response = {
@@ -1114,6 +1126,13 @@ class PromptResponseCacheSQL():
         dict[str, dict]
             Map from given_id to response dict (e.g. response_text, response_full).
             Only includes given_ids that succeeded or were found in cache.
+
+        Raises
+        ------
+        BulkRequestAborted
+            A subclass stopped the run (the Jev cache does, after repeated server
+            errors). Responses that had already come back are saved first; nothing
+            is returned.
         """
         read_from_cache, write_to_cache = _resolve_cache_flags(
             read_from_cache, write_to_cache, use_cached_result,
@@ -1169,12 +1188,17 @@ class PromptResponseCacheSQL():
         def _api_only(given_id_text):
             """Worker: API call only, no session access. Returns (given_id, text, response_or_err, error_flag)."""
             given_id, text = given_id_text
-            response, error = self.get_completion_catch_error(
-                prompt_str=self.prompt.prompt_str,
-                text=text,
-                return_all=True,
-                **kwargs,
-            )
+            # An abort is returned as this item's response, not raised: a raise would make
+            # executor.map drop the chunk's finished results before they are saved.
+            try:
+                response, error = self.get_completion_catch_error(
+                    prompt_str=self.prompt.prompt_str,
+                    text=text,
+                    return_all=True,
+                    **kwargs,
+                )
+            except BulkRequestAborted as abort:
+                return given_id, text, abort, True
             return given_id, text, response, error
 
         if len(unfound_rows) == 0:
@@ -1194,7 +1218,11 @@ class PromptResponseCacheSQL():
                     error_rows: list[dict[str, Any]] = []
                     response_dicts_by_given_id: dict[str, dict] = {}
 
+                    abort_error = None
                     for given_id, text, response, error in results:
+                        if isinstance(response, BulkRequestAborted):
+                            abort_error = response
+                            continue  # Unsent/cancelled inputs remain cache misses.
                         if error:
                             logger.warning("No response text for %s", given_id)
                             error_rows.append(
@@ -1227,6 +1255,8 @@ class PromptResponseCacheSQL():
 
                     res.update(response_dicts_by_given_id)
                     n_run += len(results)
+                    if abort_error is not None:
+                        raise abort_error
                 except KeyboardInterrupt:
                     logger.warning("Received KeyboardInterrupt, returning the currently scraped data...")
                     break

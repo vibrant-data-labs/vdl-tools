@@ -1,6 +1,7 @@
 import os
 import pandas as pd
 
+from vdl_tools.scrape_enrich.scraper.text_quality import JOIN_CHARS
 from vdl_tools.shared_tools.openai.openai_api_utils import num_tokens_from_messages, get_num_tokens
 from vdl_tools.shared_tools.openai.openai_constants import MODEL_DATA
 from vdl_tools.shared_tools.tools.logger import logger
@@ -63,8 +64,6 @@ def make_group_text(
     num_tokens_available = MODEL_DATA[model]["max_context_window"] - \
         current_message_tokens - MIN_SUMMARY_LENGTH
 
-    JOIN_CHARS = "\n----\n"
-
     url_texts = []
     num_tokens_used = 0
     num_too_long = 0
@@ -114,4 +113,4 @@ def make_group_text(
             logger.warning("No text for record url %s", record_group[0]['source'])
             return None
 
-    return "\n----\n".join(url_texts)
+    return JOIN_CHARS.join(url_texts)
