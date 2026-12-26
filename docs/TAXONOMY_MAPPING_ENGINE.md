@@ -153,7 +153,7 @@ Notes on the diagram:
 | Map | Inputs, taxonomy loading, Jev full pass and deep pass | `oe_jev.py`, `jev_drawdown.py`, `build_inputs.py`, `score_step1.py`, `score_step2.py` | VIB-291 |
 | Map | When to use a deep pass, and under which parents | `score_step2.py` (One Earth: parents Jev scored 0.1 or more; Drawdown: matched parents only) | VIB-303 |
 | Map | Band checker, match rule, roll-up, export | `band_checker.py`, `export_full.py` | VIB-292 |
-| Map | One entry point for a pipeline | none yet | VIB-296 |
+| Map | One entry point for a pipeline | none in the projects; `engine/run_mapping.py` | VIB-296 |
 | All | Quote-and-cap guard on every paid step | repeated in every paid script | VIB-295 |
 | Tune | Samples, labellers, rule search | `core_labeller.py`, `sub_term_labeller.py` / `activity_labeller.py`, `rule_search.py` | VIB-293 |
 | Tune | Taxonomy review | `taxonomy_review_inputs.py`, `_findings.py`, `_report.py` | VIB-203 |
@@ -188,7 +188,7 @@ and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#bui
 | 2. Settings, taxonomy and inputs | VIB-291 | built |
 | 3. Match rule and export | VIB-292 | built |
 | 4. Jev passes and band checker | VIB-291, VIB-292 | built |
-| 5. Entry point and run record | VIB-296 | to do |
+| 5. Entry point and run record | VIB-296 | built, except starting the activity extraction |
 | 6. Reports 1, 3 and 4, with the comparison | VIB-294, VIB-286 | to do |
 | 7. One Earth switches over and its own copies are deleted | VIB-297 | to do |
 

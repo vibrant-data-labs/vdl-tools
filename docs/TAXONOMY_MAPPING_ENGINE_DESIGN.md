@@ -3,7 +3,8 @@
 Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. Built so far:
 `paid_steps.py` (step 1 of the build order, VIB-295); `settings.py`, `taxonomy.py` and `inputs.py` (step 2,
 VIB-291); `match_rules.py` and `export.py` (step 3, VIB-292); `jev_scoring.py` (VIB-291) and
-`band_checker.py` (VIB-292), step 4. No project uses them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
+`band_checker.py` (VIB-292), step 4; `run_mapping.py` and `run_record.py` (step 5, VIB-296). No project uses
+them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
 shared, what each taxonomy sets, what a run records, and what was checked first.
 
 ## Summary
@@ -54,7 +55,8 @@ A new folder, `vdl_tools/shared_tools/taxonomy_mapping/engine/`, with flat modul
 | `match_rules.py` | Score matrix, plain cutoff rule, three-zone rule | `rule_search.py`, `tuning_report.py` | VIB-292 |
 | `band_checker.py` | Build, send and read the checker's calls | `band_checker.py` (the `full` stage) | VIB-292 |
 | `export.py` | Paths, stopped lines, funding split, dashboard files | `export_full.py` | VIB-292 |
-| `run_mapping.py` | The entry point and the run record | new | VIB-296 |
+| `run_mapping.py` | The entry point | new | VIB-296 |
+| `run_record.py` | The run record, and reading an earlier run | new | VIB-296 |
 | `reports/` | Page style, Reports 1, 3 and 4, the comparison | the report scripts | VIB-294, VIB-286 |
 
 `match_rules.py` is new as a file, not as logic. Today the export imports its match rule from the
@@ -140,9 +142,15 @@ Each run writes to its own folder, never into an earlier run's. Its `run.json` h
 - the label runs behind the precision and recall shown;
 - per paid step: quote, cap, amount spent (earlier tries included), and answers from stored files,
   cache and new calls;
-- failed calls, and entries the checker left out.
+- failed calls, and entries the checker left out;
+- where each of the run's tables is.
 
-The 16 December run has no such record. One is written for it beside its files, marked as added later.
+`run.json` is written last, so a folder without one is an unfinished run. The method part holds everything that
+can change a result. An update run compares it with the previous run's and stops, naming what differs.
+
+The 16 December run has no such record. `record_earlier_run` writes one beside its files, marked as added later.
+It stops if the settings don't give the stored questions, or the pairs the checker read. So far it was tried on
+links to that folder, not in the folder itself; that is part of step 7.
 
 ## Quote and cap
 
@@ -220,6 +228,26 @@ What moved differently, or not at all:
 For step 5: `full_pass`, `deep_pass` and `run_checker` each return the requests with no answer. The entry point
 has to stop on a text with no full-pass scores, because the match rule reads a missing score as 0. The 16 December
 run kept no fingerprint of its checker requests, so its added run record needs them built from its stored files.
+
+**Step 5, checked 2026-12-26 (no paid calls).** `run_mapping` was run on One Earth's current pool, extraction and
+workbook, starting from the 16 December run, with any call set to stop the check:
+
+| Run | Answers came from | Export |
+| -- | -- | -- |
+| No new organizations | the previous run's files only | all 9 files identical |
+| 600 organizations taken out of the previous run, so they count as new (3,237 texts) | the cache for those: 3,237 full-pass, 2,180 checker and 15,834 deep-pass requests | all 9 files identical |
+| 2,000 of the 16,868 organizations | the previous run's files only | the 7 files listed by organization have the same rows as the stored ones |
+| The same 2,000, starting from the first run's folder instead | that folder's files only | the same |
+
+For taxonomies whose deep pass covers matched parents only, the parents come from the match rule before stopped
+lines are moved down. On Drawdown's stored run that gives exactly the 24,631 requests it made.
+
+- **The activity extraction is not started here.** VIB-296 lists it as a step of the entry point. `run_mapping`
+  reads a published extraction run instead, so new organizations have to be extracted first. Without that, they
+  are mapped on their description alone.
+- **A real paid update has not been run.** The call path is covered by the helper's tests only.
+- **For step 6:** the reports read `run.json` in the run's folder, not in `export/`. The number of checker calls is
+  in `steps.checker.answers_from`, and the export's counts are under `export`.
 
 ## Decisions (Eric, 2026-12-26)
 

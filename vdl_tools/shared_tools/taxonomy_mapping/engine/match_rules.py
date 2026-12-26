@@ -152,3 +152,10 @@ def three_zone_rule(d: dict, yes: np.ndarray, settings: MappingSettings) -> np.n
     for level in settings.levels[:-1]:
         matched[:, d["columns"][level]] |= plain[:, d["columns"][level]]
     return matched
+
+
+def matched_pairs(d: dict, matched: np.ndarray) -> pd.DataFrame:
+    """The matched entries as a table: one row per (activity_id, node_id)."""
+    rows, columns = np.where(matched)
+    return pd.DataFrame({UNIT_ID: d["units"][UNIT_ID].to_numpy()[rows],
+                         "node_id": d["nodes"]["node_id"].to_numpy()[columns]})
