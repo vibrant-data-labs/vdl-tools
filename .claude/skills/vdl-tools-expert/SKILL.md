@@ -121,6 +121,16 @@ so they are re-requested. Activity extraction (`run_extraction_prompt`) passes
 `max_errors=3` since the VIB-301 cleanup (December 2026), so its reruns retry a failed
 organization until it has failed 3 times.
 
+**Reusing a `given_id` with a different text replaces the stored answer** (found 2026-12-25).
+Looking up an answer does check the text (`text_id`, a hash of it), so a changed text never gets
+an old answer. But a row is saved under `prompt_id`, `given_id`, `model_name` and `request_hash`
+only, so the new text's answer overwrites the old one. One Earth's `subterm_low` checker test
+(2026-12-18) used the full run's ids (`C::<text id>`) with a different list of Solutions, and
+replaced all 477 full-run answers they had in common. The run's `checks.parquet` still has them,
+but a cache-only rebuild would pay to ask again and could get different answers. So give every
+test its own id prefix (as `subterm_q` does with `CQ::`), and read a run's stored files before the
+cache when rebuilding it.
+
 Activity extraction is a sharp case (2026-12-12). Any edit to an extraction prompt's
 text or schema re-extracts every organization, and the new activity wording no longer
 matches existing Jev scores, labels or checker answers. That is why

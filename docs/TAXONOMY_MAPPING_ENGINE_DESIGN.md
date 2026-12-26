@@ -1,0 +1,187 @@
+# Taxonomy mapping engine: design note (VIB-290)
+
+Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. No engine code is written
+yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
+shared, what each taxonomy sets, what a run records, and what was checked first.
+
+## Summary
+
+- **Start from One Earth's code**, not Drawdown's. One Earth already keeps its level names and
+  most of its settings in one file.
+- **One plain settings object per taxonomy**, passed to every function. No class hierarchy.
+- **An update run reads the previous run's stored answers first**, then the shared cache, and only
+  then makes a paid call. The cache alone isn't enough (see "What was checked").
+- **The four decisions** Eric made on this note are at the end.
+
+## What was checked (2026-12-25, no paid calls)
+
+Today's One Earth code was run against the stored run, writing only to a temporary folder.
+
+| Check | Result |
+| -- | -- |
+| Taxonomy and question set rebuilt from the workbook | Same 112 entries, 657 Sub-Terms and questions |
+| Inputs rebuilt from the pool and the extraction | Same 16,868 organizations and 87,355 texts, in the same order |
+| Export rebuilt from stored scores and checker answers | All 9 data files identical (61,527 paths); `run.json` differs only in date and run time |
+| Jev full pass, 1,000 random texts looked up in the cache | 1,000 found; 112,000 scores, 0 differ |
+| Jev deep pass, 1,000 texts under one Solution | 1,000 found; 20,000 scores, 0 differ |
+| Checker, 1,000 random texts looked up | 991 found, **9 missing** |
+
+So the phase A target is reachable: the code to port still gives the published result. The full
+cache was not looked up, only these samples.
+
+**Why the checker answers are missing.** The cache looks up an answer by prompt, `given_id` (the id
+the calling code chooses), model, request options and a hash of the text, so a changed text never
+gets an old answer. But it stores only one answer per prompt, `given_id`, model and request options.
+The `subterm_low` test of 18 December used the full run's ids with a different list of Solutions, so
+its answers replaced the full run's. All 477 texts the two have in common are gone from the cache;
+none of 3,000 other texts are. The answers are still in the run's `checks.parquet`. A rebuild from
+the cache alone would ask those 477 again (about $2.76) and could get different answers.
+
+## Module layout
+
+A new folder, `vdl_tools/shared_tools/taxonomy_mapping/engine/`, with flat modules:
+
+| Module | Holds | Comes from (One Earth) | Issue |
+| -- | -- | -- | -- |
+| `settings.py` | `MappingSettings`, the settings object | `settings.py` | VIB-290 |
+| `paid_steps.py` | Quote, cap, retry and spending record | repeated in every paid script | VIB-295 |
+| `taxonomy.py` | Load and check the levels; build the questions | `oe_jev.py` | VIB-291 |
+| `inputs.py` | Organizations and their texts | `oe_jev.build_inputs` | VIB-291 |
+| `jev_scoring.py` | Full pass and deep pass | `oe_jev.py`, `score_step1.py`, `score_step2.py` | VIB-291 |
+| `match_rules.py` | Score matrix, plain cutoff rule, three-zone rule | `rule_search.py`, `tuning_report.py` | VIB-292 |
+| `band_checker.py` | Build, send and read the checker's calls | `band_checker.py` (the `full` stage) | VIB-292 |
+| `export.py` | Paths, stopped lines, funding split, dashboard files | `export_full.py` | VIB-292 |
+| `run_mapping.py` | The entry point and the run record | new | VIB-296 |
+| `reports/` | Page style, Reports 1, 3 and 4, the comparison | the report scripts | VIB-294, VIB-286 |
+
+`match_rules.py` is new as a file, not as logic. Today the export imports its match rule from the
+tuning report, so an update run can't work without the tuning code. Phase C's tuning code will import
+from `match_rules.py` instead.
+
+The checker also borrows prices, the usage reader and answer rules from `core_labeller.py`. Prices and
+the usage reader move to `paid_steps.py`. The answer rules stay in the project, as text.
+
+**What stays in each project:** its settings, its instruction texts (word for word, by version), its
+decision log, its hand-made report lists, and short scripts that open in PyCharm and run with ▶.
+
+**What is deleted:** the October engine, once VIB-291 and VIB-292 land (decided in VIB-288).
+`STATE_FIELDS_V2`, `build_activity_subjects` and `one_earth/questions.py` are kept.
+
+## Settings per taxonomy
+
+| Group | Settings | One Earth | Drawdown |
+| -- | -- | -- | -- |
+| Names | project, taxonomy name, owner | One Earth | Drawdown |
+| Levels | names, workbook sheets, deepest level | Pillar, Sub-Pillar, Solution; Sub-Term | Sector, Cluster, Solution; Activity |
+| Taxonomy version | workbook, entry id prefixes, exclusions, not-recommended flag | `p`, `ps` | its own prefixes |
+| Questions | wording, version, request groups | 1 request per text | 3 requests per text |
+| Children in the parent's question | per level: left out, examples or complete list; one value each for Jev, labeller and checker | Jev: left out. Checker and test labels: examples | left out in all three |
+| Jev passes | full-pass depth, deep-pass parents | parents Jev scored 0.1 or more | matched parents only |
+| Checker | model, effort, version, instructions, band | `oc1e`, 0.2 up to 0.85 | `c3`, 0.2 up to 0.9 |
+| Match rule | plain cutoffs, deep-level cutoff | 0.7, 0.5, 0.6; 0.8 | the same |
+| Export | count per text, stopped-line cutoff, file names, extra columns, "(other)" labels | 1 each; 0.2 | 1 each; 0.2; adds three Solution columns |
+| Reports | label runs, runs to compare, hand-made lists, page links | its own | its own |
+| Spending | approved cap per paid step, with the date | its own | its own |
+
+Two things this table shows:
+
+- **One Earth's Jev and checker don't use the same choice for children today.** VIB-305 says they
+  must. The setting therefore holds one value per model, so the 16 December run can be recorded as
+  it was. New runs stop if the three differ, unless the settings say it is intended.
+- **The deep pass already differs.** One Earth scored Sub-Terms under every Solution at 0.1 or more,
+  not only matched ones. The export still uses only those under matched Solutions, so the wider
+  scores don't bring any parent back yet (VIB-303).
+
+## Run kinds
+
+| Step | Update | Improve and re-tune | First run |
+| -- | -- | -- | -- |
+| Inputs, Report 1 | yes | yes | yes |
+| Tune (review, score samples, label, choose the rule, test) | no | yes | yes |
+| Map (full pass, checker, deep pass, export) | yes | yes | yes |
+| Assess (Report 3 with the comparison, Report 4) | yes, with earlier precision and recall carried forward | yes | yes, without a previous run |
+
+Phase A builds the update run only. The other two stop with a clear message until phase C.
+
+The entry point takes the organizations as a table instead of loading the pool itself. That matters
+soon: a planned fix to the pool's for-profit test would change it from 16,868 to about 16,933
+organizations. With the table as an input, the 16 December rebuild keeps using its stored list.
+
+## Where an update run gets each answer
+
+1. **The previous run's stored files**, when the text, the questions or instructions, and the listed
+   entries are all the same.
+2. **The shared cache.**
+3. **A paid call**, inside the approved cap.
+
+The run prints how many came from each. A rebuild can also be told to make no calls, and then it
+stops and lists what is missing. Any test that asks a different question about the same text must use
+its own text ids, so it can't replace a run's answers.
+
+## Run record
+
+Each run writes to its own folder, never into an earlier run's. Its `run.json` holds:
+
+- run name, run kind, date, and the **previous run's folder**;
+- workbook name and a fingerprint of the questions;
+- extraction run, number of organizations and texts;
+- checker model, version, band and a fingerprint of its instructions;
+- the choice for children in the parent's question, for each model;
+- match rule, stopped-line cutoff and deep-level cutoff;
+- the label runs behind the precision and recall shown;
+- per paid step: quote, cap, amount spent (earlier tries included), and answers from stored files,
+  cache and new calls;
+- failed calls, and entries the checker left out.
+
+The 16 December run has no such record. One is written for it beside its files, marked as added later.
+
+## Quote and cap
+
+One helper for every paid step (VIB-295):
+
+1. Count what is already answered, and quote only the rest.
+2. Print the quote. Stop there unless `--run` is given.
+3. Stop if the quote plus what earlier tries spent is above the approved cap.
+4. Make the calls, retrying failed ones up to 3 times over reruns.
+5. List what still failed, and write the record.
+
+**Failed calls and left-out entries are counted apart.** The 16 December run has 9 pairs with no
+checker answer. All 9 calls succeeded, but the checker skipped one of the listed Solutions, so a rerun
+finds the stored answer and never fills the gap. The export's advice to "re-run once it is finished"
+can't work for these. Phase A keeps them as not matched, to rebuild exactly.
+
+## Build order for phase A
+
+Each step ends with a check against the stored 16 December run.
+
+| Step | Issue | Check |
+| -- | -- | -- |
+| 1. Quote-and-cap helper | VIB-295 | Tests: stops at the cap, counts earlier spending |
+| 2. Settings, taxonomy, inputs | VIB-291 | Same questions, organizations and texts |
+| 3. Match rule and export | VIB-292 | All 9 export files identical |
+| 4. Jev passes and checker | VIB-291, VIB-292 | Every stored score and answer found, no calls |
+| 5. Entry point and run record | VIB-296 | An update run with no new organizations gives the same export |
+| 6. Reports 1, 3, 4 and the comparison | VIB-294, VIB-286 | Same text and numbers |
+| 7. One Earth switches over, its copies are deleted | VIB-297 | Everything above, run from oneearth |
+
+The export comes before the paid steps because it needs no calls and proves the most.
+
+**Known for phase B.** Drawdown's export will not match in one column if it uses One Earth's version.
+Where a text stops at a Cluster, Drawdown's `prob` can hold the score of a Solution that was not kept;
+One Earth's holds the Cluster's own score. Paths and funding should not be affected. This comes from
+reading the code and has not been measured. VIB-306 asks for an exact match, so it needs a decision
+then.
+
+## Decisions (Eric, 2026-12-26)
+
+1. **Layout and settings:** approved as above, starting from One Earth's code.
+2. **Assessment in an update run (VIB-304).** Comparison with the previous run only: no new
+   labelling and no spot check. The last test-sample precision and recall are carried forward and
+   labelled with their date. Whether a spot check is worth adding can be looked at again once one
+   real update shows how much the numbers move.
+3. **Deep-pass parents (VIB-303).** An update run keeps the project's current choice, stored as a
+   setting. An improve-and-re-tune run compares the options, with numbers, and may change it. So
+   phase A only needs the setting; the comparison is built in phase C.
+4. **Branch.** `eric/taxonomy-mapping-engine-design`, started from main after PR
+   vibrant-data-labs/vdl-tools#273 merged on 26 December, so it has the `STATE_FIELDS_V2` the engine
+   needs. Two questions for Zein are still open in VIB-301; they don't block this work.

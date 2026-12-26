@@ -1,6 +1,7 @@
 # Taxonomy mapping engine: the steps of one run
 
-A plan, not yet code (draft, 2026-12-21). It shows how one shared Jev + checker engine in
+A plan, not yet code (draft, 2026-12-21). The design note for the code is
+[TAXONOMY_MAPPING_ENGINE_DESIGN.md](TAXONOMY_MAPPING_ENGINE_DESIGN.md) (VIB-290). It shows how one shared Jev + checker engine in
 vdl-tools would run a taxonomy mapping for any project (Drawdown, One Earth, Climate
 Landscape, a new taxonomy), and how the three Linear plans for it fit into one project.
 
@@ -149,7 +150,7 @@ Notes on the diagram:
 | Block | Step | Code today | Planned issue |
 | -- | -- | -- | -- |
 | Map | Inputs, taxonomy loading, Jev full pass and deep pass | `oe_jev.py`, `jev_drawdown.py`, `build_inputs.py`, `score_step1.py`, `score_step2.py` | VIB-291 |
-| Map | When to use a deep pass, and under which parents | `score_step2.py` (matched parents only) | VIB-303 |
+| Map | When to use a deep pass, and under which parents | `score_step2.py` (One Earth: parents Jev scored 0.1 or more; Drawdown: matched parents only) | VIB-303 |
 | Map | Band checker, match rule, roll-up, export | `band_checker.py`, `export_full.py` | VIB-292 |
 | Map | One entry point for a pipeline | none yet | VIB-296 |
 | All | Quote-and-cap guard on every paid step | repeated in every paid script | VIB-295 |
@@ -195,5 +196,6 @@ maps them to issue numbers.
 - **When to use a deep pass, and under which parents:** VIB-303 (phase C).
 - **What a parent's children mean in its question,** asked again in every improve run:
   VIB-305 (phase C).
-- **What the assessment shows in an update run:** VIB-304 (phase A).
+- **What the assessment shows in an update run:** VIB-304 (phase A). Decided 2026-12-26: the
+  comparison only, with the last precision and recall carried forward and dated.
 - **The run record and its pointer to the previous run:** VIB-290 and VIB-296 (phase A).
