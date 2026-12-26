@@ -131,6 +131,11 @@ but a cache-only rebuild would pay to ask again and could get different answers.
 test its own id prefix (as `subterm_q` does with `CQ::`), and read a run's stored files before the
 cache when rebuilding it.
 
+**For a new paid step, use `taxonomy_mapping/engine/paid_steps.py`** (`run_paid_step`, December 2026)
+instead of writing the quote and cap again. It quotes only unanswered requests, checks the real cost
+against the cap between batches, counts what earlier tries spent, and lists calls with no answer. Give
+each run its own folder, because the spending record in it counts toward the cap.
+
 Activity extraction is a sharp case (2026-12-12). Any edit to an extraction prompt's
 text or schema re-extracts every organization, and the new activity wording no longer
 matches existing Jev scores, labels or checker answers. That is why

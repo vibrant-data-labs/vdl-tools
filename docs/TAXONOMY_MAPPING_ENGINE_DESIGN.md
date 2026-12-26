@@ -1,7 +1,7 @@
 # Taxonomy mapping engine: design note (VIB-290)
 
-Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. No engine code is written
-yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
+Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. Built so far:
+`paid_steps.py` (VIB-295), not yet used by any step. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
 shared, what each taxonomy sets, what a run records, and what was checked first.
 
 ## Summary
@@ -35,7 +35,8 @@ gets an old answer. But it stores only one answer per prompt, `given_id`, model 
 The `subterm_low` test of 18 December used the full run's ids with a different list of Solutions, so
 its answers replaced the full run's. All 477 texts the two have in common are gone from the cache;
 none of 3,000 other texts are. The answers are still in the run's `checks.parquet`. A rebuild from
-the cache alone would ask those 477 again (about $2.76) and could get different answers.
+the cache alone would ask those 477 again (quoted at $3.18; they cost $3.43 the first time) and could
+get different answers.
 
 ## Module layout
 
@@ -142,8 +143,9 @@ One helper for every paid step (VIB-295):
 1. Count what is already answered, and quote only the rest.
 2. Print the quote. Stop there unless `--run` is given.
 3. Stop if the quote plus what earlier tries spent is above the approved cap.
-4. Make the calls, retrying failed ones up to 3 times over reruns.
-5. List what still failed, and write the record.
+4. Make the calls in batches, retrying failed ones up to 3 times over reruns. Stop before a batch that
+   would take the real cost past the cap, or after a batch where no call was answered (an outage).
+5. List what still failed, and write the record, `paid_<step>.json`, in the run's folder.
 
 **Failed calls and left-out entries are counted apart.** The 16 December run has 9 pairs with no
 checker answer. All 9 calls succeeded, but the checker skipped one of the listed Solutions, so a rerun
