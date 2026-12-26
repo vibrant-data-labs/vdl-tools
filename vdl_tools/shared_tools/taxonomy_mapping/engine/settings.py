@@ -4,9 +4,9 @@ The settings of one taxonomy mapping
 
 ``MappingSettings`` holds what differs between taxonomies (One Earth, Drawdown, ...). Each project
 makes one in its own repo and passes it to the engine's functions; the engine never names a level or
-an entry itself. It holds what the taxonomy and questions need today. The settings of the later steps
-(Jev passes, checker, match rule, export, reports) are added here as those steps move in; the full
-list is in docs/TAXONOMY_MAPPING_ENGINE_DESIGN.md.
+an entry itself. It holds what the taxonomy, questions, match rule and export need. The settings of the
+later steps (Jev passes, checker, reports) are added here as those steps move in; the full list is in
+docs/TAXONOMY_MAPPING_ENGINE_DESIGN.md.
 """
 
 from dataclasses import dataclass, field
@@ -20,6 +20,10 @@ CHILDREN_CHOICES = ("left out", "examples", "complete list")
 # The three prompts that ask about a parent
 MODELS_ASKED = ("jev", "labeller", "checker")
 
+# The files an export writes; export.py says what each holds
+EXPORT_TABLES = ("funding", "paths", "text_paths", "orgs", "dashboard_funding", "dashboard_evidence",
+                 "dashboard_orgs", "dashboard_flags", "dashboard_taxonomy")
+
 
 @dataclass(frozen=True, kw_only=True)
 class MappingSettings:
@@ -30,7 +34,7 @@ class MappingSettings:
     taxonomy_name: str           # e.g. "One Earth Solutions taxonomy"
     taxonomy_owner: str          # who receives suggestions about the taxonomy
 
-    # --- levels every text is asked about, top to bottom, and the workbook sheet of each ---
+    # --- the three levels every text is asked about, top to bottom, and the workbook sheet of each ---
     level_sheets: dict[str, str]                # e.g. {"Pillar": "Pillars", "Sub-Pillar": "SubPillars", ...}
 
     # --- the deepest level, asked about only under some parents ---
@@ -67,7 +71,28 @@ class MappingSettings:
     children_in_question: dict[str, str]        # e.g. {"jev": "left out", "labeller": ..., "checker": ...}
     children_may_differ: bool = False           # True only when the prompts differ on purpose
 
+    # --- match rule (match_rules.py); every cutoff is on Jev's score ---
+    check_band: tuple[float, float]             # the checker reads from the first up to (not including) the second
+    main_cutoff: float = 0.7                    # plain cutoff rule: every entry from here up,
+    fallback_cutoff: float = 0.5                # or from here up for a text with nothing at the main cutoff,
+    child_cutoff: float = 0.6                   # then the children of a matched entry from here up
+    deepest_cutoff: float = 0.8                 # a deepest entry under a matched parent
+
+    # --- export (export.py) ---
+    # how much each text counts in the funding split: a line of work by its prominence, or a description
+    text_counts: dict[str, float] = field(
+        default_factory=lambda: {"core": 1, "secondary": 1, "minor": 1, "description": 1})
+    # a text that stops above the checked level moves down to its organization's entry from this score up
+    stopped_line_cutoff: float | None = 0.2     # None: it stays where it stopped
+    other_suffix: str = " (other)"              # the dashboard's name for a path that stops above the checked level
+    dashboard_colors: dict[str, str] = field(default_factory=dict)   # top-level entry -> its color in the dashboard
+    export_files: dict[str, str]                # one file name per name in EXPORT_TABLES
+
     def __post_init__(self):
+        if len(self.level_sheets) != 3:
+            raise ValueError("level_sheets needs three levels; the match rule and the export are written for three")
+        if set(self.export_files) != set(EXPORT_TABLES):
+            raise ValueError(f"export_files needs one file name for each of {EXPORT_TABLES}")
         if set(self.children_in_question) != set(MODELS_ASKED):
             raise ValueError(f"children_in_question needs one choice for each of {MODELS_ASKED}")
         choices = set(self.children_in_question.values())
@@ -92,3 +117,11 @@ class MappingSettings:
     def checked_level(self) -> str:
         """The last of ``levels``: the one the checker reads, and the parent of the deepest level."""
         return self.levels[-1]
+
+    @property
+    def lowest_cutoff(self) -> float:
+        """The lowest Jev score that can change a match. The export needs every score from here up."""
+        cutoffs = [self.check_band[0], self.main_cutoff, self.fallback_cutoff, self.child_cutoff]
+        if self.stopped_line_cutoff is not None:
+            cutoffs.append(self.stopped_line_cutoff)
+        return min(cutoffs)

@@ -3,7 +3,8 @@
 import pandas as pd
 import pytest
 
-from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
+from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import EXPORT_TABLES, MappingSettings
+from vdl_tools.shared_tools.taxonomy_mapping.engine.taxonomy import load_deepest, load_nodes
 
 
 @pytest.fixture
@@ -19,6 +20,9 @@ def settings():
         deepest_question='Is this {level} "{name}" (in "{solution}")? {definition}',
         question_version="v1",
         children_in_question={"jev": "left out", "labeller": "left out", "checker": "left out"},
+        check_band=(0.2, 0.85),
+        export_files={table: f"{table}.parquet" for table in EXPORT_TABLES}
+        | {"dashboard_flags": "dashboard/flags.csv", "dashboard_taxonomy": "dashboard/taxonomy.csv"},
     )
 
 
@@ -50,3 +54,22 @@ def write_workbook(tmp_path):
         return path
 
     return write
+
+
+@pytest.fixture
+def taxonomy(settings, sheets, write_workbook):
+    """(nodes, deepest entries). Ids: t000 Land, t001 Energy, t002 Growing, t003 Power, t004 Trees, t005 Crops, t006 Solar."""
+    path = write_workbook(sheets)
+    nodes = load_nodes(path, settings)
+    return nodes, load_deepest(path, nodes, settings)
+
+
+@pytest.fixture
+def make_scores():
+    """Turn {text id: {node id: score}} into the long table of scores."""
+    def make(by_text):
+        return pd.DataFrame([{"activity_id": text, "node_id": node, "prob": prob}
+                             for text, row in by_text.items() for node, prob in row.items()],
+                            columns=["activity_id", "node_id", "prob"])
+
+    return make

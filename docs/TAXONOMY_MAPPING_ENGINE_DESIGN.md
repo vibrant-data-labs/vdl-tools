@@ -1,8 +1,8 @@
 # Taxonomy mapping engine: design note (VIB-290)
 
 Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. Built so far:
-`paid_steps.py` (VIB-295), and `settings.py`, `taxonomy.py` and `inputs.py` (step 2 of the build order,
-VIB-291). No project uses them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
+`paid_steps.py` (step 1 of the build order, VIB-295); `settings.py`, `taxonomy.py` and `inputs.py` (step 2,
+VIB-291); `match_rules.py` and `export.py` (step 3, VIB-292). No project uses them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
 shared, what each taxonomy sets, what a run records, and what was checked first.
 
 ## Summary
@@ -85,7 +85,8 @@ decision log, its hand-made report lists, and short scripts that open in PyCharm
 | Reports | label runs, runs to compare, hand-made lists, page links | its own | its own |
 | Spending | approved cap per paid step, with the date | its own | its own |
 
-`MappingSettings` holds the first five groups so far; the rest are added with the steps that use them. The
+`MappingSettings` holds the first five groups, the match rule, the export and the checker's band so far; the
+rest are added with the steps that use them. Drawdown's three extra Solution columns wait for phase B. The
 workbook's path is passed to the loader, not kept in the settings. The children choice covers one level
 today: the deepest entries in the question of the level above. "Complete list" is accepted as a choice, but
 its wording for Jev isn't written, so building those questions stops with a message.
@@ -176,14 +177,21 @@ The export comes before the paid steps because it needs no calls and proves the 
 
 **Known for phase B.** Drawdown's export will not match in one column if it uses One Earth's version.
 Where a text stops at a Cluster, Drawdown's `prob` can hold the score of a Solution that was not kept;
-One Earth's holds the Cluster's own score. Paths and funding should not be affected. This comes from
-reading the code and has not been measured. VIB-306 asks for an exact match, so it needs a decision
-then.
+One Earth's holds the Cluster's own score. Measured on 2026-12-26 against Drawdown's stored 14 December
+export: all 36,566 paths and their funding fractions match the engine's, and `prob` differs on 1,250 of
+them, all stopping at a Cluster. Drawdown's "Why this match?" text is also worded differently (seen in the
+code), so its evidence file will differ too. VIB-306 asks for an exact match, so both need a decision then.
 
 **Step 2, checked 2026-12-26 (no paid calls).** The engine's nodes, Sub-Terms, question set, organizations
 and texts equal the stored 16 December files exactly: values, types and order. With Drawdown's settings,
 its 27 November workbook gives the same 170 entries, 1,516 Activities and 3 question sets as Drawdown's own
 code. Drawdown's organizations and texts were not tried; it still builds them its own way (phase B).
+
+**Step 3, checked 2026-12-26 (no paid calls).** Built from the stored scores and checker answers, all 9 of
+One Earth's export files are identical to the stored ones, including the text of every explanation.
+`build_export` also returns the rule and the counts for `run.json`; the counts match the stored ones. The run's
+name, date, workbook and the number of checker calls are added in step 5, with the run record. Step 6 has to
+read the number of answered calls from there: One Earth's Report 3 script reads it from the export's `run.json`.
 
 ## Decisions (Eric, 2026-12-26)
 
