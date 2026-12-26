@@ -92,12 +92,27 @@ def usage_row(given_id: str, response_full: Any, price: dict) -> dict:
 # What is already answered, and what it cost
 # ---------------------------------------------------------------------------
 
+def open_session():
+    """A session on the prompt cache's database, for a ``with`` block."""
+    # imported here because the database module needs config.ini, which the test runner doesn't have
+    from vdl_tools.shared_tools.database_cache.database_utils import get_session
+    return get_session()
+
+
+def needed_fields(response: dict) -> dict:
+    """What a step uses of a stored response. A full pass has 87,355 of them, too big to keep whole."""
+    full = response["response_full"]
+    full = json.loads(full) if isinstance(full, str) else (full or {})
+    return {"response_text": response["response_text"], "response_full": {"usage": full.get("usage")},
+            "date_added": response["date_added"], "date_updated": response["date_updated"]}
+
+
 def look_up(group: RequestGroup) -> tuple[dict[str, dict], dict[str, int]]:
     """
     Read a group's stored answers, without making any call.
 
     Returns:
-        answers: given_id -> the stored response, for the same text only.
+        answers: given_id -> the stored response (needed_fields), for the same text only.
         n_errors: given_id -> how many times it has failed, for requests with no answer.
     """
     text_of = dict(group.requests)
@@ -112,7 +127,7 @@ def look_up(group: RequestGroup) -> tuple[dict[str, dict], dict[str, int]]:
         for row in rows:
             # the lookup matches on text, so it can also return another id that has the same text
             if text_of.get(row.given_id) == row.input_text:
-                answers[row.given_id] = row.to_dict()
+                answers[row.given_id] = needed_fields(row.to_dict())
         for (given_id, _), errors in unanswered.items():
             n_errors[given_id] = errors or 0
     return answers, n_errors
@@ -176,8 +191,9 @@ def run_paid_step(step: str, groups: list[RequestGroup], price: dict, cap_usd: f
 
     Returns:
         None if there are calls to pay for and run is False. Otherwise a dict with:
-        "answers": one dict per group, given_id -> response (as the prompt cache returns it);
+        "answers": one dict per group, given_id -> response (needed_fields);
         "failed": DataFrame of the requests with no answer (group, given_id, n_errors);
+        "n_from_cache" and "n_new": how many answers were stored already, and how many this try paid for;
         "record": what was written to the record file.
     """
     record_file = Path(folder) / f"paid_{step}.json"
@@ -212,6 +228,8 @@ def run_paid_step(step: str, groups: list[RequestGroup], price: dict, cap_usd: f
 
     # 2. and 3. stop here without approval to pay
     if n_to_call and not run:
+        first_ids = [g for requests in to_call for g, _ in requests][:5]
+        print("  Not answered yet, first ones: " + ", ".join(first_ids))
         print("  No calls made. Add --run to the Parameters to make them (needs an approved cap).")
         return None
     if n_to_call:
@@ -256,7 +274,7 @@ def run_paid_step(step: str, groups: list[RequestGroup], price: dict, cap_usd: f
             cost = sum(row["cost_usd"] for row in usage)
             n_without_usage += sum(not row["has_usage"] for row in usage)
             quoted_so_far += sum(group.quoted_usd[g] for g in new)
-            answers[i].update(new)
+            answers[i].update({given_id: needed_fields(response) for given_id, response in new.items()})
             for given_id, _ in batch:
                 if given_id not in new:
                     n_errors[i][given_id] = n_errors[i].get(given_id, 0) + 1
@@ -283,8 +301,9 @@ def run_paid_step(step: str, groups: list[RequestGroup], price: dict, cap_usd: f
     print(f"  done: {n_requests - len(failed):,} of {n_requests:,} answered, ${spent_usd:,.2f} spent in all")
     if len(failed):
         n_again = int((failed["n_errors"] < MAX_ERRORS).sum())
-        print(f"  WARNING: {len(failed):,} have no answer; {n_again:,} will be tried again on the next run. First ones: "
-              + ", ".join(failed["given_id"].head(5)))
+        print(f"  WARNING: {len(failed):,} have no answer; {n_again:,} will be tried again on the next run. "
+              "First ones: " + ", ".join(failed["given_id"].head(5)))
     if n_without_usage:
         print(f"  WARNING: {n_without_usage:,} new answers have no token counts, so the spending shown is too low")
-    return {"answers": answers, "failed": failed, "record": record}
+    return {"answers": answers, "failed": failed, "n_from_cache": n_found, "n_new": this_try["n_new_answers"],
+            "record": record}

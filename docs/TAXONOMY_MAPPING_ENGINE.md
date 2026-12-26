@@ -1,6 +1,7 @@
 # Taxonomy mapping engine: the steps of one run
 
-A plan, not yet code (draft, 2026-12-21). The design note for the code is
+The plan (drafted 2026-12-21). Phase A is being built; its steps are listed under
+[Build phases](#build-phases-linear-project-p-vib-14-regrouped-2026-12-21). The design note for the code is
 [TAXONOMY_MAPPING_ENGINE_DESIGN.md](TAXONOMY_MAPPING_ENGINE_DESIGN.md) (VIB-290). It shows how one shared Jev + checker engine in
 vdl-tools would run a taxonomy mapping for any project (Drawdown, One Earth, Climate
 Landscape, a new taxonomy), and how the three Linear plans for it fit into one project.
@@ -177,6 +178,19 @@ checked by running it, not by ticking off ported files.
 | **C. Improve-and-re-tune run works** | An improve run reviews the taxonomy, reuses earlier scores and labels where nothing changed, asks each method choice again, re-tunes, tests once, and ends in the same assessment | VIB-293 (tuning toolkit), VIB-302 (carry labels forward), VIB-203 (taxonomy review), VIB-307 (Reports 0 and 2), VIB-303 (deep-pass strategy), VIB-280 (checker for the deepest level), VIB-281 ("minor" lines of work), VIB-305 (children in a parent's question) |
 | **D. Climate Landscape switches over** | Climate Landscape maps new organizations through the engine, against an agreed bar, and the LLM walk is removed | VIB-289 (the bar), VIB-298 (side-by-side run), VIB-299 (switch-over) |
 | **E. Skill and docs** | A new project can set up a mapping from the skill and a settings file alone | VIB-300 (skill moves to vdl-tools), VIB-231 with VIB-227 to VIB-230 (guidance for new projects), VIB-212 (how lessons get back into the skill) |
+
+**The steps of phase A.** Each one ends with a check against One Earth's stored 16 December run. The checks
+and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#build-order-for-phase-a).
+
+| Step | Issue | Status (2026-12-26) |
+| -- | -- | -- |
+| 1. Quote-and-cap helper | VIB-295 | built |
+| 2. Settings, taxonomy and inputs | VIB-291 | built |
+| 3. Match rule and export | VIB-292 | built |
+| 4. Jev passes and band checker | VIB-291, VIB-292 | built |
+| 5. Entry point and run record | VIB-296 | to do |
+| 6. Reports 1, 3 and 4, with the comparison | VIB-294, VIB-286 | to do |
+| 7. One Earth switches over and its own copies are deleted | VIB-297 | to do |
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy
 is phase C with nothing to carry forward.

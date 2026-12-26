@@ -1,5 +1,7 @@
 """A small made-up taxonomy: two sectors, with trees and crops under the first and solar under the second."""
 
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 
@@ -20,6 +22,7 @@ def settings():
         deepest_question='Is this {level} "{name}" (in "{solution}")? {definition}',
         question_version="v1",
         children_in_question={"jev": "left out", "labeller": "left out", "checker": "left out"},
+        deep_pass_from=0.1, checker_version="c1", checker_instructions="Check each entry.\n\n",
         check_band=(0.2, 0.85),
         export_files={table: f"{table}.parquet" for table in EXPORT_TABLES}
         | {"dashboard_flags": "dashboard/flags.csv", "dashboard_taxonomy": "dashboard/taxonomy.csv"},
@@ -73,3 +76,37 @@ def make_scores():
                             columns=["activity_id", "node_id", "prob"])
 
     return make
+
+
+class FakeCache:
+    """Stands in for a prompt cache that several steps share. ``stored`` is {request id: (text, response text)}."""
+
+    def __init__(self, stored):
+        self.stored = stored
+
+    def get_prompt_response_obj_bulk(self, given_ids_texts, request_kwargs=None):
+        rows, missing = [], {}
+        for given_id, text in given_ids_texts:
+            stored_text, answer = self.stored.get(given_id, (None, None))
+            if stored_text == text:
+                row = {"given_id": given_id, "input_text": text, "response_text": answer,
+                       "response_full": {"usage": {}}, "date_added": None, "date_updated": None}
+                rows.append(SimpleNamespace(**row, to_dict=row.copy))
+            else:
+                missing[(given_id, text)] = 0
+        return rows, missing
+
+    def bulk_get_cache_or_run(self, *args, **kwargs):
+        raise AssertionError("a test tried to make a call")
+
+
+@pytest.fixture
+def fake_cache():
+    return FakeCache
+
+
+@pytest.fixture
+def units():
+    """Two texts: a line of work and a description."""
+    return pd.DataFrame({"activity_id": ["a#d0", "b#description"], "uid": ["a", "b"],
+                         "unit_kind": ["line of work", "description"], "state": ["Plants oaks", "Sells solar"]})

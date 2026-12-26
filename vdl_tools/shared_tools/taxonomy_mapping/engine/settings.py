@@ -4,9 +4,8 @@ The settings of one taxonomy mapping
 
 ``MappingSettings`` holds what differs between taxonomies (One Earth, Drawdown, ...). Each project
 makes one in its own repo and passes it to the engine's functions; the engine never names a level or
-an entry itself. It holds what the taxonomy, questions, match rule and export need. The settings of the
-later steps (Jev passes, checker, reports) are added here as those steps move in; the full list is in
-docs/TAXONOMY_MAPPING_ENGINE_DESIGN.md.
+an entry itself. It holds what every step up to the export needs. The settings of the reports are added
+here when they move in; the full list is in docs/TAXONOMY_MAPPING_ENGINE_DESIGN.md.
 """
 
 from dataclasses import dataclass, field
@@ -70,6 +69,20 @@ class MappingSettings:
     # --- what a checked-level question says about its children, for each prompt ---
     children_in_question: dict[str, str]        # e.g. {"jev": "left out", "labeller": ..., "checker": ...}
     children_may_differ: bool = False           # True only when the prompts differ on purpose
+
+    # --- Jev's deep pass (jev_scoring.py): under which parents the deepest level is asked about ---
+    # every parent Jev scored this or more, matched or not; None: only the parents the text matched
+    deep_pass_from: float | None
+
+    # --- checker (band_checker.py) ---
+    checker_version: str                        # a name for these instructions, e.g. "oc1e"
+    checker_instructions: str                   # the text sent before every request; the entry names are added to it
+    checker_model: str = "anthropic/claude-sonnet-5.5"      # a Claude model, through the Vercel gateway
+    checker_effort: str = "low"
+    checker_max_output_tokens: int = 4000
+    # the heading above the text in a request, for each kind of text
+    text_headings: dict[str, str] = field(
+        default_factory=lambda: {"line of work": "Line of work", "description": "Organization description"})
 
     # --- match rule (match_rules.py); every cutoff is on Jev's score ---
     check_band: tuple[float, float]             # the checker reads from the first up to (not including) the second

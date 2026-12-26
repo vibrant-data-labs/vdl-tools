@@ -2,7 +2,8 @@
 
 Drafted 2026-12-25; layout and settings approved by Eric on 2026-12-26. Built so far:
 `paid_steps.py` (step 1 of the build order, VIB-295); `settings.py`, `taxonomy.py` and `inputs.py` (step 2,
-VIB-291); `match_rules.py` and `export.py` (step 3, VIB-292). No project uses them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
+VIB-291); `match_rules.py` and `export.py` (step 3, VIB-292); `jev_scoring.py` (VIB-291) and
+`band_checker.py` (VIB-292), step 4. No project uses them yet. The run steps and build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md). This note says which code becomes
 shared, what each taxonomy sets, what a run records, and what was checked first.
 
 ## Summary
@@ -78,15 +79,15 @@ decision log, its hand-made report lists, and short scripts that open in PyCharm
 | Taxonomy version | workbook, entry id prefixes, exclusions, not-recommended flag | `p`, `ps` | its own prefixes |
 | Questions | wording, version, request groups | 1 request per text | 3 requests per text |
 | Children in the parent's question | per level: left out, examples or complete list; one value each for Jev, labeller and checker | Jev: left out. Checker and test labels: examples | left out in all three |
-| Jev passes | full-pass depth, deep-pass parents | parents Jev scored 0.1 or more | matched parents only |
-| Checker | model, effort, version, instructions, band | `oc1e`, 0.2 up to 0.85 | `c3`, 0.2 up to 0.9 |
+| Jev passes | deep-pass parents (the full pass always covers the three levels) | parents Jev scored 0.1 or more | matched parents only |
+| Checker | model, effort, version, instructions, band, headings above the text | `oc1e`, 0.2 up to 0.85 | `c3`, 0.2 up to 0.9 |
 | Match rule | plain cutoffs, deep-level cutoff | 0.7, 0.5, 0.6; 0.8 | the same |
 | Export | count per text, stopped-line cutoff, file names, extra columns, "(other)" labels | 1 each; 0.2 | 1 each; 0.2; adds three Solution columns |
 | Reports | label runs, runs to compare, hand-made lists, page links | its own | its own |
 | Spending | approved cap per paid step, with the date | its own | its own |
 
-`MappingSettings` holds the first five groups, the match rule, the export and the checker's band so far; the
-rest are added with the steps that use them. Drawdown's three extra Solution columns wait for phase B. The
+`MappingSettings` holds every group except reports so far; those are added in step 6. An approved cap is passed
+to each paid step, not kept in the settings. Drawdown's three extra Solution columns wait for phase B. The
 workbook's path is passed to the loader, not kept in the settings. The children choice covers one level
 today: the deepest entries in the question of the level above. "Complete list" is accepted as a choice, but
 its wording for Jev isn't written, so building those questions stops with a message.
@@ -192,6 +193,33 @@ One Earth's export files are identical to the stored ones, including the text of
 `build_export` also returns the rule and the counts for `run.json`; the counts match the stored ones. The run's
 name, date, workbook and the number of checker calls are added in step 5, with the run record. Step 6 has to
 read the number of answered calls from there: One Earth's Report 3 script reads it from the export's `run.json`.
+
+**Step 4, checked 2026-12-26 (no paid calls).** Every stored score and answer of the 16 December run is found
+again, from a read-only session in which any call would have stopped the check:
+
+| Step | Requests | Found in the cache | Compared with the stored files |
+| -- | -- | -- | -- |
+| Full pass | 87,355 | all | 9,783,760 scores, 0 differ |
+| Deep pass | 418,844 | all | 3,517,740 scores, 0 differ |
+| Checker | 58,709 | 58,232; the other 477 come from the run's stored answers | 176,592 pairs, 0 differ (the 9 known ones have no answer) |
+
+- The checker's instructions and all 58,709 requests are the same, word for word, as One Earth's own code makes.
+- The export built from these scores and answers gives the same 9 files.
+- With the previous run's files as the source, nothing is looked up in the cache.
+- Drawdown's `c3` instructions, and the wording of 2,034 of its 40,662 requests, also match its own code.
+
+What moved differently, or not at all:
+
+- **No trial run for the quote.** One Earth measured Jev's tokens on 5 texts first (`pick_trial_units`). The
+  engine estimates them with a formula fitted on One Earth's 506,199 stored requests. On Drawdown's requests it
+  is 12% (full pass) and 7% (deep pass) too high.
+- **Re-scoring only changed entries** (Drawdown's `patch_scores`) is not in the engine yet. An update run keeps
+  its taxonomy, so it belongs with phase C. Until then, one changed question means asking its whole request again.
+- **Batch files are gone.** The cache already keeps the answers of an interrupted run.
+
+For step 5: `full_pass`, `deep_pass` and `run_checker` each return the requests with no answer. The entry point
+has to stop on a text with no full-pass scores, because the match rule reads a missing score as 0. The 16 December
+run kept no fingerprint of its checker requests, so its added run record needs them built from its stored files.
 
 ## Decisions (Eric, 2026-12-26)
 
