@@ -5,7 +5,7 @@ Map organizations onto a taxonomy: the entry point
 ``run_mapping`` takes a table of organizations and gives their mapping and funding split. It runs:
 
 1. the activity extraction of organizations that are new since the previous run (extraction.py);
-2. the inputs: every organization's lines of work, and descriptions;
+2. the inputs: every organization's lines of work, and descriptions. Report 1 can be built from here on;
 3. Jev's full pass, the band checker and Jev's deep pass;
 4. the export and the run record;
 5. the topics that Report 4 uses (reports/subject_topics.py).
@@ -168,6 +168,10 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
     n_new_texts = int((~units[UNIT_ID].isin(previous["unit_ids"])).sum())
     print(f"{len(orgs):,} organizations ({n_new_orgs:,} not in the previous run), "
           f"{len(units):,} texts ({n_new_texts:,} not in the previous run)")
+    # saved before the mapping, so Report 1 can show which texts to fix first
+    folder.mkdir(parents=True, exist_ok=True)
+    orgs.to_parquet(folder / TABLE_FILES["orgs"], index=False)
+    units.to_parquet(folder / TABLE_FILES["units"], index=False)
 
     # Jev's full pass. A text without scores would look like a text that matches nothing, so all must be there
     scored = full_pass(units, question_sets, settings, folder, caps.get("full_pass"), run, previous["full_pass"])
@@ -204,8 +208,8 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
                                    f"{settings.checker_version}, {settings.checker_model}", settings)
     write_export(tables, folder / EXPORT_FOLDER, settings)
 
-    # what the next update run will read
-    run_tables = {"nodes": nodes, "deepest_entries": deepest_entries, "orgs": orgs, "units": units, "scores": scores,
+    # what the next update run will read, besides the organizations and texts saved above
+    run_tables = {"nodes": nodes, "deepest_entries": deepest_entries, "scores": scores,
                   "deepest_scores": deep["scores"], "checks": checks,
                   "checker_requests": requests_table(checked["requests"])}
     for name, table in run_tables.items():

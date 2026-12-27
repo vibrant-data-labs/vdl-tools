@@ -3,8 +3,9 @@ Report 3: mapping quality
 =========================
 
 The top of the page has four large numbers, accuracy, coverage and the main reasons for mistakes
-(quality_headline.py). Everything else opens on click: the words, accuracy by top-level entry and kind of text,
-depth and taxonomy reached, how mistakes are read, and what the test can't tell.
+(quality_headline.py), and how often each kind of text matches (text_sources.py). Everything else opens on
+click: the words, accuracy by top-level entry and kind of text, depth and taxonomy reached, how mistakes are
+read, what each step cost, and what the test can't tell.
 
 What the numbers are compared with depends on the run:
 
@@ -94,6 +95,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline imp
     percent,
     verdict,
 )
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.text_sources import match_rate_section
 from vdl_tools.shared_tools.taxonomy_mapping.engine.run_record import read_table
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
 
@@ -494,6 +496,32 @@ def checker_on_all_organizations(run: dict, checks: pd.DataFrame, settings: Mapp
 
 
 # ---------------------------------------------------------------------------
+# What the run cost
+# ---------------------------------------------------------------------------
+
+def cost_table(record: dict, extraction_note: str, settings: MappingSettings) -> str:
+    """What each paid step cost in this run, from its record."""
+    steps = record.get("steps")
+    if not steps:
+        return "<p>This run's record holds no costs.</p>"
+    checked, checker = settings.checked_level, model_name(settings.checker_model)
+    names = {"extraction": "An AI model reads each organization's text and lists its lines of work",
+             "full_pass": f"Jev scores every text against every {', '.join(settings.levels[:-1])} and {checked}",
+             "checker": f"The checker ({checker}) reads the {checked}s with an uncertain score",
+             "deep_pass": f"Jev scores the {settings.deepest_level_plural} under likely {checked}s"}
+    rows = []
+    for step, name in names.items():
+        if step in steps:
+            answers = steps[step]["answers_from"]
+            rows.append({"step": name, "requests": f"{sum(answers.values()):,}",
+                         "answered by new calls": f"{answers['new calls']:,}", "cost": f"${steps[step]['spent_usd']:,.2f}"})
+        elif step == "extraction":                 # no organization was new, so this run read no text
+            rows.append({"step": name, "requests": "", "answered by new calls": "", "cost": extraction_note})
+    return ("<p>What this run paid for. Answers stored by earlier runs are used again at no cost.</p>"
+            + html_table(pd.DataFrame(rows)))
+
+
+# ---------------------------------------------------------------------------
 # The page
 # ---------------------------------------------------------------------------
 
@@ -539,27 +567,6 @@ def about_run(run: dict, test: dict, settings: MappingSettings) -> str:
     return (f"<p><b>This run:</b> {record['run']}, {day(record['run_date'])}, on the {settings.taxonomy_name} "
             f"({record['method']['taxonomy_file']}). The labeller read the test sample's {len(test['units']):,} texts with "
             f"instructions {test['record']['prompt_version']}, on {day(test['record']['run_date'])}.</p>")
-
-
-def headline(found: pd.Series, right: pd.Series, compared: dict | None, is_update: bool, earlier: dict | None,
-             settings: MappingSettings) -> str:
-    """The page's title: its main finding. ``found`` and ``right`` are the checked level's recall and precision."""
-    checked = settings.checked_level
-    if is_update:
-        changed = f"{compared['n_changed']:,}" if compared["n_changed"] else "None"
-        parts = [f"{changed} of the {compared['n_both']:,} organizations in both runs changed"]
-        parts += [f"{compared[count]:,} {'is' if compared[count] == 1 else 'are'} {word}" for count, word in (("n_new", "new"), ("n_missing", "missing"))
-                  if compared[count]]
-        return ", ".join(parts)
-    if not compared:
-        return f"{percent(right['value'])} of the {checked}s assigned are right, and {percent(found['value'])} of the right ones are found"
-    before = pick(compared["rates"], level=checked, measure="recall", version=OLD)["value"]
-    if verdict(found) == "higher" and before > 0 and found["value"] >= 2 * before:
-        amount = f"{int(found['value'] / before)} times as many"                 # rounded down, so never overstated
-    else:
-        amount = {"higher": "more", "lower": "fewer", "no clear change": "about as many"}[verdict(found)]
-    link = "than" if amount in ("more", "fewer") else "as"
-    return f"The new mapping finds {amount} of the right {checked}s {link} {earlier['short']}'s"
 
 
 def headline_tiles(right: pd.Series, found: pd.Series, run: dict, compared: dict | None, settings: MappingSettings) -> str:
@@ -617,7 +624,8 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         folder: The run's folder. Its record names the test sample's labels ("label_runs").
         out_folder: Where the page goes.
         settings: The taxonomy's settings.
-        page: The project's own words for this run; Report 3 uses only "progress_url", if there is one.
+        page: The project's own words for this run, all optional: "progress_url" and "extraction_note" (who paid for the
+            extraction, when the run read no new text).
         earlier: For a first mapping: an earlier one to compare with (see comparison.compare_with_earlier), or None.
 
     Returns:
@@ -645,8 +653,9 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         new_rates, old_rates = (compared["rates"][compared["rates"]["version"] == version] for version in (NEW, OLD))
     right, found = (pick(new_rates, level=checked, measure=measure) for measure in ("precision", "recall"))
 
-    # the lines under the title
-    subtitle = (f"{settings.project}: {len(run['orgs']):,} organizations mapped. Accuracy was measured on a sample of "
+    # the title, and the lines under it
+    title = f"{settings.project} Mapping Quality Report: accuracy and coverage"
+    subtitle = (f"{len(run['orgs']):,} organizations mapped. Accuracy was measured on a sample of "
                 f"{len(test['orgs'])}, against answers from a separate AI model that did not see the mapping.")
     if is_update:
         subtitle += (" An update run labels nothing, so accuracy is carried forward from the test of "
@@ -685,12 +694,14 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
                           checker_section(test, run, checks, jev_matched, level_rates, settings)))
     if earlier:
         folds.append(more(f"How {earlier['short']}'s mapping differs from this one", [bullets(compared["notes"])]))
+    extraction_note = page.get("extraction_note", "reused from an earlier extraction")
+    folds.append(more("What each step cost", [cost_table(record, extraction_note, settings)]))
     folds.append(more("What this test can't tell us",
                       limits_section(test, run, checks, untested_groups(run, test), settings)))
 
     html = [
         back_link(page.get("progress_url")),
-        f"<h1>{headline(found, right, compared, is_update, earlier, settings)}</h1>",
+        f"<h1>{title}</h1>",
         f"<p class='sub'>{subtitle}</p>",
         unfinished_notice(record, checks, units, test, settings),
         headline_tiles(right, found, run, compared, settings),
@@ -700,6 +711,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         f"<h2>{coverage_heading}</h2>",
         f"<p>The two runs' bars count only the {compared['n_both']:,} organizations in both.</p>" if is_update else "",
         *coverage_charts(bars, depth_outcomes(settings)),
+        *match_rate_section(run["orgs"], run["matched"].any(1), run["matched"][:, run["columns"][checked]].any(1), settings),
         *mistakes_overview(mistakes, mistake_groups(settings), settings),
         *cautions(compared, earlier, test["record"]["model"], settings),
         "<h2>More detail</h2>", *folds,
@@ -708,5 +720,4 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
     search = ("Mapping quality report for mapping organizations to a taxonomy: four headline numbers, precision and "
               "recall per level against blind test labels, how deep organizations get, the main reasons for mistakes, "
               "and a comparison with the mapping before it. Detail opens on click.")
-    return write_page(html, f"Report 3: mapping quality ({settings.project})", search, out_folder, PAGE_FILE,
-                      style=NOTICE_STYLE + HEADLINE_STYLE)
+    return write_page(html, title, search, out_folder, PAGE_FILE, style=NOTICE_STYLE + HEADLINE_STYLE)

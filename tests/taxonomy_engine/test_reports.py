@@ -21,6 +21,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports import (
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.comparison import compare_with_previous, load_run
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import load_test_sample
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import verdict
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.text_sources import match_rate_section
 
 # Each kind of organization has one line of work. Jev's scores (0.05 elsewhere), and the checker's answers in the band.
 KINDS = {
@@ -106,7 +107,8 @@ def test_every_report_builds(make_run, settings, tmp_path):
         text = report.build_report(folder, tmp_path / "pages", settings, page).read_text()
         assert text.startswith("<!DOCTYPE html>") and "https://example.org/p" in text
         assert "Pillar" not in text and "One Earth" not in text        # the level names come from the settings
-    assert "What the AI checker adds" in (tmp_path / "pages" / quality_report.PAGE_FILE).read_text()
+    quality = (tmp_path / "pages" / quality_report.PAGE_FILE).read_text()
+    assert "What the AI checker adds" in quality and "What each step cost" in quality
     candidates = pd.read_csv(tmp_path / "pages" / improvement_report.CANDIDATES_FILE)
     assert candidates["uid"].tolist() == ["d"]
 
@@ -124,6 +126,9 @@ def test_report_1_gives_each_organization_one_fix(make_run, settings, tmp_path):
     orgs.loc[["a", "b"], "site_match"] = "unclear"
     orgs.reset_index().to_parquet(folder / "orgs.parquet")
 
+    # Report 1 comes before the mapping: only the organizations and their texts are there yet
+    for item in ("run.json", "export", "scores.parquet", "checks.parquet"):
+        (folder / item).rename(tmp_path / item)
     text = inputs_report.build_report(folder, tmp_path / "pages", settings, {}).read_text()
     assert "(1 wrong, 1 unclear)" in text
     fixes = pd.read_csv(tmp_path / "pages" / inputs_report.FIX_LIST_FILE).set_index("uid")
@@ -132,23 +137,23 @@ def test_report_1_gives_each_organization_one_fix(make_run, settings, tmp_path):
     assert fixes["mapped_from"]["e"] == inputs_report.NOTHING
 
 
-def test_report_1_says_websites_help_only_when_they_do(make_run, settings, tmp_path):
-    folder = make_run("first", ORGS)
-    orgs = pd.read_parquet(folder / "orgs.parquet")
+def test_websites_help_only_when_they_do(make_run, settings):
+    run = load_run(make_run("first", ORGS), settings)
+    orgs, in_solution = run["orgs"], run["matched"][:, run["columns"]["Solution"]].any(1)
     for website_orgs, says_so in [(["a", "b"], True), (["e", "f"], False), (list(ORGS), False)]:
         on_website = orgs["uid"].isin(website_orgs)
         orgs["text_status"] = np.where(on_website, "lines of work from website", "lines of work from description")
-        orgs.to_parquet(folder / "orgs.parquet")
-        text = inputs_report.build_report(folder, tmp_path / "pages", settings, {}).read_text()
+        text = " ".join(match_rate_section(orgs, run["matched"].any(1), in_solution, settings))
         assert ("more often</h2>" in text) == says_so
-        assert ("A website may help less" in text) == says_so
+        assert ("a website may help less" in text) == says_so
 
 
 def test_an_update_run_shows_the_comparison_and_the_earlier_test(make_run, settings, tmp_path):
     first = make_run("first", ORGS)
     update = make_run("update", {**ORGS, "g": "solar"}, previous=first)
     text = quality_report.build_report(update, tmp_path / "pages", settings, {}).read_text()
-    assert "None of the 6 organizations in both runs changed, 1 is new" in text
+    assert "Mapping Quality Report: accuracy and coverage</h1>" in text
+    assert "6 organizations. Nothing changed for them." in text and "New:</b> 1." in text
     assert "What changed since the previous run" in text and "What the AI checker adds" not in text
     assert "a sample of 6" in text and "carried forward" in text
 
@@ -179,8 +184,8 @@ def test_changed_new_and_missing_organizations_are_counted_apart(make_run, setti
     # "a" lost its Solution, "f" gained one, "g" is new, and "b" and "c" are missing
     update = make_run("update", {"a": "bees", "d": "vague", "e": "bees", "f": "solar", "g": "trees"}, previous=first)
     compared = compare_with_previous(load_run(update, settings), settings)
-    assert (compared["n_both"], compared["n_changed"], compared["n_new"], compared["n_missing"]) == (4, 2, 1, 2)
     text = " ".join(compared["sentences"])
+    assert "In both runs:</b> 4 organizations" in text
     assert "2 have different entries; 1 gained one and 1 lost one" in text
     assert "New:</b> 1. 100% have a match" in text
     assert "2 organizations of the previous run" in text

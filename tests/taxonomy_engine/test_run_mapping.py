@@ -10,6 +10,7 @@ import pytest
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine import band_checker, jev_scoring, run_mapping, run_record
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import build_inputs
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports import inputs_report
 from vdl_tools.shared_tools.taxonomy_mapping.engine.taxonomy import (
     add_question_text,
     build_question_sets,
@@ -60,6 +61,7 @@ def organizations(activities):
                              "site_match_evidence": ""})
     lines = pd.DataFrame([{"activity_id": "x", "uid": uid, "name": uid, "text_source": "website", "activity_index": 0,
                            "activity": activity, "evidence": f"We do: {activity}", "prominence": "core",
+                           "specificity": "specific",
                            **dict.fromkeys(FIELDS, "not stated")}
                           for uid, activity in activities.items()])
     texts_sent = pd.DataFrame({"uid": uids, "source": "website", "Website": "site"})
@@ -132,6 +134,15 @@ def update(monkeypatch, tmp_path, settings, workbook, earlier, add_record):
 
     run.topics_asked = topics_asked
     return run
+
+
+def test_report_1_can_be_built_before_the_mapping(update, tmp_path, settings, monkeypatch):
+    # stop where Jev's full pass would wait for approval
+    monkeypatch.setattr(run_mapping, "full_pass", lambda *args: None)
+    assert update({"a": "Plants oaks", "b": "Sells solar"}) is None
+    assert not (tmp_path / "new/run.json").exists()
+    text = inputs_report.build_report(tmp_path / "new", tmp_path / "pages", settings, {}).read_text()
+    assert "Based on 2 organizations and 2 texts" in text
 
 
 def test_an_update_ends_with_the_topics(update, tmp_path, settings):

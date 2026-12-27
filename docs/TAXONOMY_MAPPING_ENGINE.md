@@ -198,6 +198,7 @@ and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#bui
 | 6f. Report 3's simpler layout: headline numbers first, detail on click | VIB-284 | built |
 | 6g. Report 4's simpler layout: headline numbers first, detail on click | VIB-284 | built |
 | 6h. Report 1's simpler layout: headline numbers first, detail on click | VIB-284 | built |
+| 6i. Report 1 covers inputs only and can run before the mapping; costs and match rates move to Report 3 | VIB-284 | built |
 | 7. One Earth switches over and its own copies are deleted | VIB-297 | to do |
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy

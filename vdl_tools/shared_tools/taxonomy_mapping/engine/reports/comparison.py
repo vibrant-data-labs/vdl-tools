@@ -75,8 +75,8 @@ def compare_with_previous(run: dict, settings: MappingSettings) -> dict:
 
     Returns:
         dict with label (what the page calls the previous run), bars (for quality_headline.coverage_charts, on the
-        organizations in both runs), n_both, n_changed, n_new, n_missing, reaching and entries_with_10 (of the
-        previous run), sentences (what changed) and detail (the tables).
+        organizations in both runs), n_both, reaching and entries_with_10 (of the previous run), sentences (what
+        changed) and detail (the tables).
     """
     previous = load_run(run["record"]["previous_run"], settings)
     if previous["nodes"]["node_id"].tolist() != run["nodes"]["node_id"].tolist():
@@ -139,8 +139,7 @@ def compare_with_previous(run: dict, settings: MappingSettings) -> dict:
            + (f"; {N_LISTED} shown" if len(totals) > N_LISTED else "") + ".</p>", html_table(totals.head(N_LISTED))]
           if len(totals) else []),
         *largest_first("Organizations missing from this run's data", missing)]
-    return {"label": "Previous run", "bars": bars, "n_both": len(now), "n_changed": len(changed),
-            "n_new": int(is_new.sum()), "n_missing": int(is_missing.sum()),
+    return {"label": "Previous run", "bars": bars, "n_both": len(now),
             "reaching": share_reaching(run, previous["matched"], settings),
             "entries_with_10": entries_reached(run, previous["matched"], 10, settings),
             "sentences": sentences, "detail": detail}

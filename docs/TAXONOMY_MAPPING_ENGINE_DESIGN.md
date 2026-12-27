@@ -312,8 +312,8 @@ organizations.
 | Part | Shared, in `engine/reports/` | Stays with One Earth |
 | -- | -- | -- |
 | All pages | Page style, charts with hover text, large numbers and bars, the "not final" notice | The progress page's address |
-| Report 1 | How often organizations match by text source, how to get better text, doubtful websites, costs | Who paid for the extraction |
-| Report 3, where the mapping stands | Precision and recall with ranges, depth, taxonomy reach, accuracy by Pillar and by kind of text, reasons for mistakes, limits | Which label runs and which earlier checker run to read |
+| Report 1 | Where the text comes from, how to get better text, doubtful websites | Nothing |
+| Report 3, where the mapping stands | Precision and recall with ranges, depth, taxonomy reach, how often each text source matches, accuracy by Pillar and by kind of text, reasons for mistakes, limits, costs | Which label runs and which earlier checker run to read; who paid for the extraction |
 | Report 3, what the checker adds | All of it | Nothing |
 | Report 3, compared with the dashboard | Measures, charts, and the counts of dropped names | Where the dashboard's mapping is read from, how it was made, its renamed entries, and the notes on Cross-Cutting and the May definitions |
 | Report 4 | Specific work with no Solution, overlaps, why work stops short, Solutions scored too low, too-narrow definitions, organizations to find better text for | Questions for the taxonomy's owner, hand-written notes, label colors of the Pillars, what the mapping and its organizations are called |
@@ -341,6 +341,7 @@ its page of model instructions (VIB-306, phase B); the review of what the report
 | `reports/measures.py` | Test-sample labels, precision and recall with ranges, depth, reach | `quality_report.py`, `rule_search.py` |
 | `reports/error_groups.py` | Why mistakes happen | `error_groups.py` |
 | `reports/inputs_report.py` | Report 1 | `inputs_report.py` |
+| `reports/text_sources.py` | What text each organization is mapped from (Reports 1 and 3), and how often each kind matches (Report 3) | `inputs_report.py` |
 | `reports/quality_report.py` | Report 3 | `quality_report.py` |
 | `reports/quality_headline.py` | The top of Report 3: large numbers, accuracy, coverage, main reasons for mistakes | new (6f) |
 | `reports/quality_charts.py` | The charts of Report 3's folded sections | `quality_report.py` |
@@ -369,9 +370,10 @@ All parts were built on 2026-12-26 with no paid calls, and compared with One Ear
 | 6f. Report 3's simpler layout | Same numbers as the approved mock-up; the page no longer matches the stored one, by design (see below) |
 | 6g. Report 4's simpler layout | Same numbers as the approved mock-up, except one count corrected (see below) |
 | 6h. Report 1's simpler layout | Same numbers and the same list of 3,572 organizations as the approved mock-up (see below) |
+| 6i. Report 1 covers inputs only | Same numbers, now split between Reports 1 and 3; same list of 3,572 organizations, without its match column |
 
 **Changed on purpose.** Every page starts with a standard first line and says which vdl-tools module wrote it, without the
-run time. Report 1's costs come from `run.json`. Report 4 no longer names the mapping ("first mapping") or its
+run time. The costs come from `run.json`. Report 4 no longer names the mapping ("first mapping") or its
 organizations ("in the shared pool"), and prints "Solutions'" where the stored page shows a piece of code
 (`{CHECKED}s'`).
 
@@ -394,29 +396,29 @@ and can follow 6c.
 naming). The naming calls fit the quote-and-cap helper; the embeddings use another cache, so they are only quoted.
 An update run makes the topics at its end, without approval while they cost under $1. If they would cost more, the
 finished run stands, and Report 4 counts subjects as written until the topics are approved. Their cost is in
-`paid_subject_topics.json` and `subject_topics/run.json`, not yet in Report 1's cost table.
+`paid_subject_topics.json` and `subject_topics/run.json`, not yet in Report 3's cost table.
 
 ### Sentences that were wrong on the pages
 
 One Earth's scripts wrote these whatever the data said. The engine's reports don't:
 
 - **Report 4** said "Jev step 2 has not been run", but it ran on 19 December. It now says that Sub-Terms are not covered.
-- **Report 1** said "No paid step has run". It now gives each step's cost from `run.json`.
+- **Report 1** said "No paid step has run". Report 3 now gives each step's cost from `run.json`.
 
 ### Report 3's layout (6f, approved by Eric 2026-12-26)
 
-The top of the page: the main finding as the title, four large numbers, accuracy at each level, coverage by number and
+The top of the page: a title that says what the report is ("Mapping Quality Report"), four large numbers, accuracy at each level, coverage by number and
 by funding, the three main reasons for mistakes with their fixes, and what to know before quoting the numbers.
 Everything else opens on click. The top uses whole numbers; the folded parts keep a decimal.
 
 The words follow the data. "Higher" and "lower" appear only when the 95% range of the change, measured on the same
 organizations, excludes zero.
 
-| Run | Compared with | Title |
-| -- | -- | -- |
-| First mapping, with an earlier one to compare | The earlier mapping, by date | How many more of the right Solutions it finds |
-| First mapping, nothing earlier | Nothing; the large numbers show their 95% range | How many are right and how many are found |
-| Update run | The previous run; accuracy is carried forward, with the test's date | How many organizations changed, are new or are missing |
+| Run | Compared with |
+| -- | -- |
+| First mapping, with an earlier one to compare | The earlier mapping, by date |
+| First mapping, nothing earlier | Nothing; the large numbers show their 95% range |
+| Update run | The previous run; accuracy is carried forward, with the test's date |
 
 **Left out**, because the page already said it elsewhere: the second accuracy and coverage charts, the change against the
 dashboard as its own chart, how specific the matches are on the test sample, the checker's effect by Pillar, the list
@@ -427,7 +429,7 @@ what `comparison.compare_with_earlier` already asked for.
 
 ### Report 4's layout (6g, approved by Eric 2026-12-26)
 
-The top of the page: a title that says what the report is (Eric's choice; Report 3's title states its main finding), five
+The top of the page: a title that says what the report is (Eric's choice), five
 large numbers, two sections for the taxonomy's owner (specific work with no Solution; Solutions that overlap), two for
 VDL (why some work matches a Sub-Pillar but no Solution; Solutions that Jev scores too low), and what to know before
 acting. Everything else opens on click.
@@ -436,7 +438,7 @@ acting. Everything else opens on click.
   same chance as a large one. One with fewer than 100 organizations gets a warning.
 - **It doesn't say a Solution is missing.** In the 28 tested cases of specific work with no Solution, none truly lacked
   one. More often the mapping missed a Solution that fits, the text was too vague, or a definition was too narrow.
-- **Overlap counts from half.** A pair is listed at the top when at least half of the smaller Solution's texts also match
+- **Overlap counts from half** (Eric agreed, 2026-12-26). A pair is listed at the top when at least half of the smaller Solution's texts also match
   the larger one (10 pairs). The first version used 60% (1 pair).
 - **One count was corrected while building.** The mock-up took the organizations with specific work out of those with no
   Solution in a Sub-Pillar. About half of them do reach a Solution there with other work, so the pale bars were too
@@ -449,16 +451,22 @@ work and of area-only text; and the merging of similar topics, with the file tha
 
 ### Report 1's layout (6h, approved by Eric 2026-12-26)
 
-The top of the page: a title that says what the report is, five large numbers, how often organizations match by the text
-they are mapped from, how to get better text, and what to know before acting. Everything else opens on click.
+The top of the page: a title that says what the report is, four large numbers, where each organization's text comes
+from, how to get better text, and what to know before acting. Everything else opens on click.
 
-- **It shows that the source of the text matters.** In One Earth's 16 December run, 80% of organizations mapped from their
+- **The source of the text matters** (this part is now in Report 3). In One Earth's 16 December run, 80% of organizations mapped from their
   own website match a Solution, against 43% of those mapped from a short description. The heading says so only when a
   run's numbers do. Nobody has tested whether adding a website raises an organization's chance, and the page says that.
 - **Fixes are ranked by number of organizations.** By funding, one organization (Tesla, $50.1B of $58.5B) set the order.
 - **One wrong sentence is corrected.** The page said 586 organizations with an "unclear" website keep their website text.
   Only 28 do; the others are mapped from their description, and 500 have no website on file. The page now lists the 28.
 - **One list to work from:** `text_to_fix.csv`, every organization without lines of work from its own website, with its fix.
+
+**Inputs only (6i, Eric's choice 2026-12-26).** The first version showed the run's cost and how often each kind of text
+matches, so it needed a finished mapping, although the plan puts Report 1 first. Both are now in Report 3. Report 1 reads
+only the organizations and their texts, which the engine saves before any mapping step. When a step waits for approval,
+Report 1 can already show which texts to fix. If every step costs under $1, the run doesn't wait, so Report 1 comes after.
+`text_to_fix.csv` no longer says whether an organization matches a Solution.
 
 **Left out:** the chart and table of text sources by funding, the "biggest single fix" sentence, and the taxonomy version.
 
