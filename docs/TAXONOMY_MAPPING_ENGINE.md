@@ -165,8 +165,8 @@ Notes on the diagram:
 
 "Engine" is `vdl_tools/shared_tools/taxonomy_mapping/engine/`. The Tune scripts are One Earth's
 (`oneearth/jev/solutions/`). One Earth's old Map and Assess scripts are in its git history at commit `4b80edc`, and all of
-Drawdown's old scripts are in its history at `a03b7ad`. The tests that chose the checker's band were in one of them
-(`band_checker.py`), so phase C (VIB-293) has to take those from that commit.
+Drawdown's old scripts are in its history at `a03b7ad`. The tests that chose the checker's band are in both
+histories (`band_checker.py`), and phase C (VIB-293) has to take them from there.
 
 ## Build phases (Linear project P-VIB-14, regrouped 2026-12-21)
 
@@ -176,7 +176,7 @@ checked by running it, not by ticking off ported files.
 | Phase | Done when | Issues |
 | -- | -- | -- |
 | **A. Update run works, on One Earth** | An update run with no new organizations rebuilds One Earth's 16 Dec export from vdl-tools with no differences, and Report 3 with the same numbers (its layout is new). Report 3 includes the comparison with the previous run. | VIB-301 (PR #273 cleanup), VIB-290 (design note), VIB-295 (quote-and-cap guard), VIB-291 (inputs, full pass, deep pass as is), VIB-292 (checker, export), VIB-296 (run entry point), VIB-286 (standard comparison), VIB-294 (Reports 1, 3, 4), VIB-297 (One Earth onto the engine), VIB-304 (assessment in an update run) |
-| **B. Drawdown on the same engine** | Drawdown's 14 Dec export rebuilds exactly, Report 3 has the same numbers, and both repos' own copies are deleted | VIB-306 (Drawdown onto the engine), VIB-284 (fresh-eye review of the reports) |
+| **B. Drawdown on the same engine** | Drawdown's 14 Dec export rebuilds exactly, Report 3 has the same numbers, and both repos' own copies are deleted | VIB-306 (Drawdown onto the engine), VIB-284 (fresh-eye review of the reports), VIB-308 (copy a finished run to S3) |
 | **C. Improve-and-re-tune run works** | An improve run reviews the taxonomy, reuses earlier scores and labels where nothing changed, asks each method choice again, re-tunes, tests once, and ends in the same assessment | VIB-293 (tuning toolkit), VIB-302 (carry labels forward), VIB-203 (taxonomy review), VIB-307 (Reports 0 and 2), VIB-303 (deep-pass strategy), VIB-280 (checker for the deepest level), VIB-281 ("minor" lines of work), VIB-305 (children in a parent's question) |
 | **D. Climate Landscape switches over** | Climate Landscape maps new organizations through the engine, against an agreed bar, and the LLM walk is removed | VIB-289 (the bar), VIB-298 (side-by-side run), VIB-299 (switch-over) |
 | **E. Skill and docs** | A new project can set up a mapping from the skill and a settings file alone | VIB-300 (skill moves to vdl-tools), VIB-231 with VIB-227 to VIB-230 (guidance for new projects), VIB-212 (how lessons get back into the skill) |
@@ -218,7 +218,7 @@ run, with no paid calls. The results are in the
 | 1. Drawdown's settings and checker instructions, in the engine's form | VIB-306 | Same entries, questions and checker requests | built |
 | 2. The 14 December run gets an engine run folder: its tables, run record, costs, labels, and a fixed copy of the dashboard's mapping in today's names | VIB-306, VIB-286 | The engine accepts the stored questions and checker pairs | built |
 | 3. The export, plus a short script that writes the four files Drawdown's dashboard and Climate Landscape read | VIB-306 | Same paths, funding shares and columns as the published files | built |
-| 4. Reports 1, 3 and 4 and the progress page, in the engine's layout | VIB-306, VIB-284 | Same numbers as Drawdown's own reports; pages looked at with Eric | built |
+| 4. Reports 1, 3 and 4 and the progress page, in the engine's layout | VIB-306, VIB-284 | Same numbers as Drawdown's own reports; pages rendered and looked at | built |
 | 5. Two short scripts: one for an update run, one for the reports | VIB-306 | An update with no new organizations changes nothing | built |
 | 6. The old scripts are deleted; README, decision log and mapping skill updated | VIB-306 | Steps 3 to 5 run again after the deletion | built |
 

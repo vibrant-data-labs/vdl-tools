@@ -195,7 +195,7 @@ def compare_with_earlier(test: dict, run: dict, earlier: dict, settings: Mapping
         run: From load_run.
         earlier: What the project says about the earlier mapping:
             "short": what a sentence calls it, e.g. "the dashboard"; "date": when it was made, e.g. "2026-10-24";
-            "matches": DataFrame with uid, level and name, in this taxonomy's words (all four levels, if it has them);
+            "matches": DataFrame with uid, level and name, in this taxonomy's words (the deepest level too, if it has one);
             "text_note": which text each mapping read, one sentence;
             "about": how each mapping was made; "renamed": which names were changed to match;
             "dropped_note": why its other names have no entry here; "wording_note": what the labels favor.

@@ -168,6 +168,11 @@ def test_a_first_mapping_is_compared_with_an_earlier_one(make_run, settings, tmp
     assert "Dashboard, mapped 24 October 2026" in text and "New mapping, 26 December 2026" in text
     assert "October dashboard: 17%" in text                    # one of six organizations reached a Solution
     assert "1 at the Solution level (Old name" in text
+    # it has no deepest level, so the page doesn't say that 0% of its organizations reach one
+    assert "Below the Solutions:" not in text
+    earlier["matches"].loc[2] = ["a", settings.deepest_level, "Oaks"]
+    text = quality_report.build_report(folder, tmp_path / "pages", settings, {}, earlier).read_text()
+    assert "Below the Solutions:" in text and "16.7% of all organizations reach a" in text
     # an update run is compared with its previous run only
     update = make_run("update", ORGS, previous=folder)
     with pytest.raises(ValueError, match="previous run"):
