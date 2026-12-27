@@ -311,8 +311,8 @@ organizations.
 
 | Part | Shared, in `engine/reports/` | Stays with One Earth |
 | -- | -- | -- |
-| All pages | Page style, charts with hover text, foldable rows, the "not final" notice | The progress page's address |
-| Report 1 | Text sources, what would add website text, websites that aren't the organization's own | Taxonomy version as the page words it; who paid for the extraction |
+| All pages | Page style, charts with hover text, large numbers and bars, the "not final" notice | The progress page's address |
+| Report 1 | How often organizations match by text source, how to get better text, doubtful websites, costs | Who paid for the extraction |
 | Report 3, where the mapping stands | Precision and recall with ranges, depth, taxonomy reach, accuracy by Pillar and by kind of text, reasons for mistakes, limits | Which label runs and which earlier checker run to read |
 | Report 3, what the checker adds | All of it | Nothing |
 | Report 3, compared with the dashboard | Measures, charts, and the counts of dropped names | Where the dashboard's mapping is read from, how it was made, its renamed entries, and the notes on Cross-Cutting and the May definitions |
@@ -337,7 +337,7 @@ its page of model instructions (VIB-306, phase B); the review of what the report
 
 | Module | Holds | From |
 | -- | -- | -- |
-| `reports/page_style.py` | Style, charts as SVG, hover text, foldable rows | `page_style.py`; the foldable rows from `taxonomy_review_report.py` |
+| `reports/page_style.py` | Style, charts as SVG, hover text, the large numbers and bars Reports 1, 3 and 4 share | `page_style.py`; the numbers and bars are new |
 | `reports/measures.py` | Test-sample labels, precision and recall with ranges, depth, reach | `quality_report.py`, `rule_search.py` |
 | `reports/error_groups.py` | Why mistakes happen | `error_groups.py` |
 | `reports/inputs_report.py` | Report 1 | `inputs_report.py` |
@@ -368,6 +368,7 @@ All parts were built on 2026-12-26 with no paid calls, and compared with One Ear
 | 6e. Progress page | Same page |
 | 6f. Report 3's simpler layout | Same numbers as the approved mock-up; the page no longer matches the stored one, by design (see below) |
 | 6g. Report 4's simpler layout | Same numbers as the approved mock-up, except one count corrected (see below) |
+| 6h. Report 1's simpler layout | Same numbers and the same list of 3,572 organizations as the approved mock-up (see below) |
 
 **Changed on purpose.** Every page starts with a standard first line and says which vdl-tools module wrote it, without the
 run time. Report 1's costs come from `run.json`. Report 4 no longer names the mapping ("first mapping") or its
@@ -446,12 +447,27 @@ acting. Everything else opens on click.
 **Left out:** the ranked table of all suggestions, since the sections now say who should do what; the counts of core
 work and of area-only text; and the merging of similar topics, with the file that only it used (`topic_vectors.parquet`).
 
-### Ideas for simpler reports (for VIB-284; Reports 3 and 4 are done, the rest isn't decided)
+### Report 1's layout (6h, approved by Eric 2026-12-26)
+
+The top of the page: a title that says what the report is, five large numbers, how often organizations match by the text
+they are mapped from, how to get better text, and what to know before acting. Everything else opens on click.
+
+- **It shows that the source of the text matters.** In One Earth's 16 December run, 80% of organizations mapped from their
+  own website match a Solution, against 43% of those mapped from a short description. The heading says so only when a
+  run's numbers do. Nobody has tested whether adding a website raises an organization's chance, and the page says that.
+- **Fixes are ranked by number of organizations.** By funding, one organization (Tesla, $50.1B of $58.5B) set the order.
+- **One wrong sentence is corrected.** The page said 586 organizations with an "unclear" website keep their website text.
+  Only 28 do; the others are mapped from their description, and 500 have no website on file. The page now lists the 28.
+- **One list to work from:** `text_to_fix.csv`, every organization without lines of work from its own website, with its fix.
+
+**Left out:** the chart and table of text sources by funding, the "biggest single fix" sentence, and the taxonomy version.
+
+The large numbers, color keys and bars that Reports 1, 3 and 4 share are in `reports/page_style.py`.
+
+### Ideas for simpler reports (for VIB-284; Reports 1, 3 and 4 are done, the rest isn't decided)
 
 - **Every page:** start with one headline and three or four large numbers, in the same place. Move the word list to
   one shared page.
-- **Report 1:** keep four facts: the share of organizations with website text, the biggest fixes, wrong websites, cost.
-  The text-source table repeats its chart.
 - **Progress page:** fold the longer decision tables.
 
 ### Confirmed (Eric, 2026-12-26)

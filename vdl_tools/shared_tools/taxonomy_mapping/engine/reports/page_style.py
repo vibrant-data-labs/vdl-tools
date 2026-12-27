@@ -2,8 +2,8 @@
 The shared look of the report pages
 ===================================
 
-Page style, charts with hover text, rows that open on click, and small pieces of text used by several reports.
-Moved from oneearth/jev/solutions (page_style.py, and the foldable rows of taxonomy_review_report.py).
+Page style, charts with hover text, the large numbers and bars at the top of a report, and small pieces of text used by
+several reports. Moved from oneearth/jev/solutions/page_style.py.
 """
 
 import re
@@ -136,35 +136,64 @@ document.querySelectorAll('svg').forEach(svg => {
 
 
 # ---------------------------------------------------------------------------
-# Rows that open on click. Without scripts every row shows open.
+# The top of a report: large numbers, and one row of bars per finding
 # ---------------------------------------------------------------------------
 
-FOLD_STYLE = """<style>
-.toc{font-size:13px;color:#555} .toc a{color:#3b6ea5}
-.flabels,.fhead{display:grid;gap:12px;align-items:center;padding:5px 4px}
-.g-dec{grid-template-columns:14px minmax(280px,3fr) 50px 55px minmax(220px,3fr) minmax(130px,1.2fr)}
-.g-kind{grid-template-columns:14px minmax(230px,1.4fr) 50px 55px minmax(300px,5fr)}
-.flabels{font-weight:600;font-size:12.5px;color:#555;border-bottom:1.5px solid #ccc}
-.fold{border-bottom:1px solid #e3e3e3} .fhead{cursor:pointer;font-size:13px} .fhead:hover{background:#f2f5f9}
-.fold .arrow::before{content:'▾';color:#3b6ea5;font-size:15px} .fold.closed .arrow::before{content:'▸'}
-.fold.closed>.fbody{display:none} .fbody{padding:2px 0 10px 26px}
-.fgroup{font-weight:600;font-size:13px;margin:12px 0 2px;color:#1d2330}
-.sev{display:inline-block;background:#c0504d;color:#fff;border-radius:8px;padding:0 6px;font-size:11px;font-weight:600}
-table.iss2{border-collapse:collapse;width:100%} table.iss2 td{vertical-align:top;padding:5px 8px;border-bottom:1px solid #eee;font-size:13px}
-table.iss2 td.w{width:30%} .fix{color:#2d5f3f} details.wd{margin:2px 0 0} details.wd summary{font-size:12px}
-p.cause{margin:10px 0 2px;font-size:13px}</style>"""
-FOLD_JS = """<script>
-document.querySelectorAll('.fold').forEach(f => f.classList.add('closed'));
-document.querySelectorAll('.fold > .fhead').forEach(h => h.addEventListener('click', () => h.parentElement.classList.toggle('closed')));
-</script>"""
+BLUE, PALE, GREY = "#2a78d6", "#c9dff7", "#e4e4e1"
+WHITE_INK, DARK_INK = "#fff", "#1d2330"
+METHOD_OWNER = "VDL"         # who receives the suggestions about the texts, the extraction and our method
+
+HEADLINE_STYLE = """<style>
+:root{color-scheme:light}*{box-sizing:border-box;min-width:0}
+body{font-size:15px;line-height:1.5;margin:0;padding:20px max(16px,2.5vw) 40px}
+h1{font-size:24px;line-height:1.25;margin:4px 0}h2{font-size:18px;margin:34px 0 2px}h3{margin:12px 0 4px}p{margin:4px 0 10px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+.tiles div{background:#eef4fb;border-radius:8px;padding:14px 16px}.tiles b,.tiles span,.tiles small{display:block}
+.tiles b{font-size:38px;line-height:1.1;color:#1c5cab}.tiles small{font-size:13px;color:#555;margin-top:6px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 44px}
+.row{display:grid;grid-template-columns:100px minmax(0,1fr) 116px;gap:14px;align-items:center;margin:8px 0}
+.row.wide{grid-template-columns:150px minmax(0,1fr)}.row.why{grid-template-columns:minmax(0,5fr) minmax(0,6fr);margin:12px 0}
+.row small{display:block;color:#555;font-size:13px}.row small.lower{color:#b3261e;font-weight:600}
+.track{position:relative;height:32px;margin:0 8px;border-bottom:1px solid #e3e3e3}.track i,.track s{position:absolute}
+.range{height:3px;top:20px;opacity:.6;border-radius:2px}.dot{width:10px;height:10px;top:16px;margin-left:-5px;border-radius:50%}
+.range.old{top:7px}.dot.old{top:3px;background:#fff;border:2.5px solid #777}
+.axis{margin:0}.axis .track{border:0;height:16px}.axis s{transform:translateX(-50%);text-decoration:none;color:#666;font-size:12px}
+.bar{display:flex;gap:2px;height:30px}
+.bar i{font-style:normal;font-size:13px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:2px}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:#444}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.key i.round{border-radius:50%}.key i.ring{border:3px solid #777;border-radius:50%}
+@media(max-width:760px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.two,.row.why{grid-template-columns:minmax(0,1fr)}
+.row.why{gap:4px}.row{grid-template-columns:76px minmax(0,1fr) 100px;gap:8px}.row.wide{grid-template-columns:90px minmax(0,1fr)}
+.tiles b{font-size:30px}}
+</style>"""
+# five large numbers in one row; on a phone the fifth takes a full row
+FIVE_TILES_STYLE = ("<style>@media(min-width:761px){.tiles{grid-template-columns:repeat(5,minmax(0,1fr))}}"
+                    "@media(max-width:760px){.tiles div:last-child{grid-column:1/-1}}</style>")
 
 
-def fold(grid: str, cells: list[str], body: str) -> str:
-    """One row that opens on click to show ``body`` (``FOLD_JS`` closes every row on load)."""
-    return (f"<div class='fold'><div class='fhead {grid}'><span class='arrow'></span>"
-            + "".join(f"<span>{c}</span>" for c in cells) + f"</div><div class='fbody'>{body}</div></div>")
+def key(items: list[tuple[str, str, str]]) -> str:
+    """The line that explains colors: (name, color, "round", "ring" or "" for a square); no color for plain words."""
+    html = ""
+    for name, color, shape in items:
+        mark = f"<i class='{shape}' style='background:{color}'></i>" if color else ""
+        html += f"<span>{mark}{name}</span>"
+    return f"<p class='key'>{html}</p>"
 
 
-def fold_labels(grid: str, labels: list[str]) -> str:
-    """The column labels above a list of ``fold`` rows with the same ``grid``."""
-    return f"<div class='flabels {grid}'><span></span>" + "".join(f"<span>{x}</span>" for x in labels) + "</div>"
+def tiles(numbers: list[tuple[str, str, str]]) -> str:
+    """The large numbers: (number, what it counts, the smaller line below)."""
+    return "<div class='tiles'>" + "".join(
+        f"<div><b>{number}</b><span>{words}</span><small>{below}</small></div>" for number, words, below in numbers) + "</div>"
+
+
+def stacked_bar(parts: list[tuple[str, float, str, str, str]]) -> str:
+    """One bar: (hover text, width in percent, words on it, color, ink) for each part."""
+    return "<div class='bar'>" + "".join(
+        f"<i data-tip='{tip}' style='width:{width:.2f}%;background:{color};color:{ink}'>{words}</i>"
+        for tip, width, words, color, ink in parts if width > 0) + "</div>"
+
+
+def bar_row(name: str, below: str, parts: list[tuple[str, float, str, str, str]]) -> str:
+    """One finding: its name and a smaller line on the left, its bar on the right (parts: see stacked_bar)."""
+    return f"<div class='row why'><span><b>{name}</b><small>{below}</small></span>{stacked_bar(parts)}</div>"

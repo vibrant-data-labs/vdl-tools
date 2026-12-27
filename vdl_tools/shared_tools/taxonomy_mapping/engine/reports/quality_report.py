@@ -65,6 +65,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import (
     to_orgs,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
+    HEADLINE_STYLE,
     NOTICE_STYLE,
     back_link,
     bullets,
@@ -72,6 +73,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     model_name,
     more,
     svg,
+    tiles,
     write_page,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_charts import (
@@ -84,14 +86,12 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_charts impor
     reach_chart,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import (
-    HEADLINE_STYLE,
     accuracy_charts,
     accuracy_words,
     coverage_charts,
     day,
     mistakes_overview,
     percent,
-    tiles,
     verdict,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.run_record import read_table

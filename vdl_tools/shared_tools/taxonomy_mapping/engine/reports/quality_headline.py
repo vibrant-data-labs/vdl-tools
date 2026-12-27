@@ -20,37 +20,13 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import (
     pick,
     shares,
 )
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import bar_row, key, stacked_bar
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_charts import DEPTH_COLORS
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
 
 OLD_COLOR, NEW_COLOR = "#777", "#2a78d6"
 WRONG_COLOR, MISSED_COLOR = "#eb6834", "#2a78d6"
 N_REASONS = 3              # reasons for mistakes with a bar of their own; the others share one
-
-HEADLINE_STYLE = """<style>
-:root{color-scheme:light}*{box-sizing:border-box;min-width:0}
-body{font-size:15px;line-height:1.5;margin:0;padding:20px max(16px,2.5vw) 40px}
-h1{font-size:24px;line-height:1.25;margin:4px 0}h2{font-size:18px;margin:34px 0 2px}h3{margin:12px 0 4px}p{margin:4px 0 10px}
-.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
-.tiles div{background:#eef4fb;border-radius:8px;padding:14px 16px}.tiles b,.tiles span,.tiles small{display:block}
-.tiles b{font-size:38px;line-height:1.1;color:#1c5cab}.tiles small{font-size:13px;color:#555;margin-top:6px}
-.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 44px}
-.row{display:grid;grid-template-columns:100px minmax(0,1fr) 116px;gap:14px;align-items:center;margin:8px 0}
-.row.wide{grid-template-columns:150px minmax(0,1fr)}.row.why{grid-template-columns:minmax(0,5fr) minmax(0,6fr);margin:12px 0}
-.row small{display:block;color:#555;font-size:13px}.row small.lower{color:#b3261e;font-weight:600}
-.track{position:relative;height:32px;margin:0 8px;border-bottom:1px solid #e3e3e3}.track i,.track s{position:absolute}
-.range{height:3px;top:20px;opacity:.6;border-radius:2px}.dot{width:10px;height:10px;top:16px;margin-left:-5px;border-radius:50%}
-.range.old{top:7px}.dot.old{top:3px;background:#fff;border:2.5px solid #777}
-.axis{margin:0}.axis .track{border:0;height:16px}.axis s{transform:translateX(-50%);text-decoration:none;color:#666;font-size:12px}
-.bar{display:flex;gap:2px;height:30px}
-.bar i{font-style:normal;font-size:13px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:2px}
-.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:#444}
-.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-.key i.round{border-radius:50%}.key i.ring{border:3px solid #777;border-radius:50%}
-@media(max-width:760px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.two,.row.why{grid-template-columns:minmax(0,1fr)}
-.row.why{gap:4px}.row{grid-template-columns:76px minmax(0,1fr) 100px;gap:8px}.row.wide{grid-template-columns:90px minmax(0,1fr)}
-.tiles b{font-size:30px}}
-</style>"""
 
 
 # ---------------------------------------------------------------------------
@@ -78,21 +54,6 @@ def verdict(row: pd.Series) -> str:
     if row["change_lo"] > 0:
         return "higher"
     return "lower" if row["change_hi"] < 0 else "no clear change"
-
-
-def key(items: list[tuple[str, str, str]]) -> str:
-    """The line that explains colors: (name, color, "round", "ring" or "" for a square); no color for plain words."""
-    html = ""
-    for name, color, shape in items:
-        mark = f"<i class='{shape}' style='background:{color}'></i>" if color else ""
-        html += f"<span>{mark}{name}</span>"
-    return f"<p class='key'>{html}</p>"
-
-
-def tiles(numbers: list[tuple[str, str, str]]) -> str:
-    """The large numbers: (number, what it counts, the smaller line below)."""
-    return "<div class='tiles'>" + "".join(
-        f"<div><b>{number}</b><span>{words}</span><small>{below}</small></div>" for number, words, below in numbers) + "</div>"
 
 
 # ---------------------------------------------------------------------------
@@ -174,13 +135,6 @@ def accuracy_charts(new: pd.DataFrame, old: pd.DataFrame | None, old_name: str, 
 # Coverage
 # ---------------------------------------------------------------------------
 
-def stacked_bar(parts: list[tuple[str, float, str, str, str]]) -> str:
-    """One bar: (hover text, width in percent, words on it, color, ink) for each part."""
-    return "<div class='bar'>" + "".join(
-        f"<i data-tip='{tip}' style='width:{width:.2f}%;background:{color};color:{ink}'>{words}</i>"
-        for tip, width, words, color, ink in parts if width > 0) + "</div>"
-
-
 def coverage_charts(bars: list[tuple[str, pd.Series, pd.Series]], outcomes: list[str]) -> list[str]:
     """
     How deep organizations get, by number and by funding.
@@ -240,5 +194,5 @@ def mistakes_overview(mistakes: pd.DataFrame, groups: pd.DataFrame, settings: Ma
     for name, below, wrong, missed in rows:
         parts = [(f"{wrong} wrong", 100 * wrong / longest, str(wrong), WRONG_COLOR, "#1d2330"),
                  (f"{missed} missed", 100 * missed / longest, str(missed), MISSED_COLOR, "#fff")]
-        html.append(f"<div class='row why'><span><b>{name}</b><small>{below}</small></span>{stacked_bar(parts)}</div>")
+        html.append(bar_row(name, below, parts))
     return html

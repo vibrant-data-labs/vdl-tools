@@ -16,11 +16,20 @@ import pandas as pd
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import UNIT_ID
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import middle_95
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import key, percent, stacked_bar, tiles
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
+    BLUE,
+    DARK_INK,
+    GREY,
+    METHOD_OWNER,
+    PALE,
+    WHITE_INK,
+    bar_row,
+    key,
+    tiles,
+)
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import percent
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.stopped_work import subject_key
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
-
-METHOD_OWNER = "VDL"         # who receives the suggestions about extraction and our method
 
 N_MIDDLE_SHOWN = 8           # middle entries with a bar of their own; the others share one sentence
 N_TOPICS_SHOWN = 3           # topics named under each of them
@@ -29,18 +38,6 @@ MIN_TESTED = 10              # tested stops a middle entry needs before we warn 
 N_PAIRS_SHOWN = 6            # overlapping pairs with a bar of their own
 N_REASONS_SHOWN = 3          # reasons for stops with a bar of their own; the others share one
 N_LOW_SHOWN = 6              # entries shown where Jev scored the better fit too low
-
-BLUE, PALE, GREY = "#2a78d6", "#c9dff7", "#e4e4e1"
-WHITE_INK, DARK_INK = "#fff", "#1d2330"
-
-# five large numbers in one row; on a phone the fifth takes a full row
-FIVE_TILES_STYLE = ("<style>@media(min-width:761px){.tiles{grid-template-columns:repeat(5,minmax(0,1fr))}}"
-                    "@media(max-width:760px){.tiles div:last-child{grid-column:1/-1}}</style>")
-
-
-def bar_row(name: str, below: str, parts: list[tuple[str, float, str, str, str]]) -> str:
-    """One finding: its name and a smaller line on the left, its bar on the right (parts: see stacked_bar)."""
-    return f"<div class='row why'><span><b>{name}</b><small>{below}</small></span>{stacked_bar(parts)}</div>"
 
 
 # ---------------------------------------------------------------------------

@@ -30,8 +30,6 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.improvement_charts i
     stop_chart,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.improvement_headline import (
-    FIVE_TILES_STYLE,
-    METHOD_OWNER,
     cautions,
     improvement_tiles,
     low_scores_section,
@@ -44,6 +42,9 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.improvement_headline
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import load_test_sample
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
+    FIVE_TILES_STYLE,
+    HEADLINE_STYLE,
+    METHOD_OWNER,
     NOTICE_STYLE,
     back_link,
     bullets,
@@ -53,7 +54,6 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     svg,
     write_page,
 )
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import HEADLINE_STYLE
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.stopped_work import (
     ANSWERS_BY_CLOSENESS,
     find_stops,

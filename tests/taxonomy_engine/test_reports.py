@@ -101,7 +101,7 @@ ORGS = {"a": "trees", "b": "trees", "c": "solar", "d": "vague", "e": "bees", "f"
 
 
 def test_every_report_builds(make_run, settings, tmp_path):
-    folder, page = make_run("first", ORGS), {"taxonomy_version": "version 1", "progress_url": "https://example.org/p"}
+    folder, page = make_run("first", ORGS), {"progress_url": "https://example.org/p"}
     for report in (inputs_report, quality_report, improvement_report):
         text = report.build_report(folder, tmp_path / "pages", settings, page).read_text()
         assert text.startswith("<!DOCTYPE html>") and "https://example.org/p" in text
@@ -109,6 +109,39 @@ def test_every_report_builds(make_run, settings, tmp_path):
     assert "What the AI checker adds" in (tmp_path / "pages" / quality_report.PAGE_FILE).read_text()
     candidates = pd.read_csv(tmp_path / "pages" / improvement_report.CANDIDATES_FILE)
     assert candidates["uid"].tolist() == ["d"]
+
+
+def test_report_1_gives_each_organization_one_fix(make_run, settings, tmp_path):
+    folder = make_run("first", ORGS)
+    orgs = pd.read_parquet(folder / "orgs.parquet").set_index("uid")
+    described = "lines of work from description"
+    # a keeps its website; the others each lack website text for another reason
+    orgs.loc["b", ["text_status", "first_text", "Website"]] = [described, "description", None]
+    orgs.loc["c", ["text_status", "first_text"]] = [described, "description"]
+    orgs.loc["d", ["text_status", "first_text"]] = [described, "website"]
+    orgs.loc["e", ["text_status", "site_match"]] = ["site is another organization's", "no"]
+    # an unclear website counts only when we use its text
+    orgs.loc[["a", "b"], "site_match"] = "unclear"
+    orgs.reset_index().to_parquet(folder / "orgs.parquet")
+
+    text = inputs_report.build_report(folder, tmp_path / "pages", settings, {}).read_text()
+    assert "(1 wrong, 1 unclear)" in text
+    fixes = pd.read_csv(tmp_path / "pages" / inputs_report.FIX_LIST_FILE).set_index("uid")
+    assert fixes["what_to_do"].to_dict() == {"b": inputs_report.FIND, "c": inputs_report.COLLECT, "d": inputs_report.READ,
+                                             "e": inputs_report.REPLACE}
+    assert fixes["mapped_from"]["e"] == inputs_report.NOTHING
+
+
+def test_report_1_says_websites_help_only_when_they_do(make_run, settings, tmp_path):
+    folder = make_run("first", ORGS)
+    orgs = pd.read_parquet(folder / "orgs.parquet")
+    for website_orgs, says_so in [(["a", "b"], True), (["e", "f"], False), (list(ORGS), False)]:
+        on_website = orgs["uid"].isin(website_orgs)
+        orgs["text_status"] = np.where(on_website, "lines of work from website", "lines of work from description")
+        orgs.to_parquet(folder / "orgs.parquet")
+        text = inputs_report.build_report(folder, tmp_path / "pages", settings, {}).read_text()
+        assert ("more often</h2>" in text) == says_so
+        assert ("A website may help less" in text) == says_so
 
 
 def test_an_update_run_shows_the_comparison_and_the_earlier_test(make_run, settings, tmp_path):
