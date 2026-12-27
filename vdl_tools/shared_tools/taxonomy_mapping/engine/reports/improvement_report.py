@@ -2,16 +2,15 @@
 Report 4: what could be improved
 ================================
 
-From one finished run, for the taxonomy's owner and for our method:
+From one finished run, for the taxonomy's owner and for our method. The top of the page (improvement_headline.py) shows
+where specific work has no checked-level entry, entries that overlap, why work stops short, and entries that Jev, the
+fast scoring model, scores too low. The detail opens on click and is built here:
 
-1. Where the mapping stops above the checked level, and why (the checker's closest answer; on the test sample, the
-   labeller's view of the same stops).
-2. For the taxonomy: likely missing entries, definitions that are too narrow, entries that overlap.
-3. For extraction and our method: texts that are too vague, and questions Jev scores too low.
-4. Every suggestion in one table, ranked by how many signals agree.
-
-Each section returns its sentence for the summary, its part of the page, and its rows of the table in 4.
-``subject_topics.py`` groups the subjects of stopped work into topics first; without them, subjects count as written.
+- every topic of stopped work, with examples (``subject_topics.py`` groups the subjects first; without topics,
+  subjects count as written),
+- where work stops, by middle entry,
+- the organizations to find better text for, also written as a list,
+- every entry Jev scores too low, definitions that are too narrow, and entries that overlap.
 
 No paid calls. Moved from oneearth/jev/solutions/improvement_report.py.
 """
@@ -22,7 +21,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.cluster.hierarchy import fcluster, linkage
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import UNIT_ID
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.error_groups import ANSWER_COLORS
@@ -31,6 +29,19 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.improvement_charts i
     overlap_chart,
     stop_chart,
 )
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.improvement_headline import (
+    FIVE_TILES_STYLE,
+    METHOD_OWNER,
+    cautions,
+    improvement_tiles,
+    low_scores_section,
+    overlap_overview,
+    reasons_section,
+    scored_too_low,
+    specific_work_section,
+    specific_work_table,
+    tested_stops,
+)
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import load_test_sample
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     NOTICE_STYLE,
@@ -38,9 +49,11 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     bullets,
     html_table,
     model_name,
+    more,
     svg,
     write_page,
 )
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import HEADLINE_STYLE
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.stopped_work import (
     ANSWERS_BY_CLOSENESS,
     find_stops,
@@ -53,14 +66,9 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSetti
 
 PAGE_FILE = "report4_improvement_suggestions.html"
 CANDIDATES_FILE = "better_text_candidates.csv"
-METHOD_OWNER = "VDL"         # who receives the suggestions about extraction and our method
-STRENGTHS = ["strong", "check", "question"]     # the order of the table in section 4
-
-MIN_GAPS = 10                # fewer real gaps than this on the test sample are too few to say where they sit
 # topics
 PER_MIDDLE_TOPICS = 5        # the most common topics listed for each middle entry
 BROAD_TOPIC = 50             # a topic with more different subjects than this is flagged as loose
-MERGE_SIMILARITY = 0.75      # topics at least this alike (cosine) become one suggestion
 N_NAMED_SHOWN = 30           # the checker's own names for a missing entry shown
 N_EXAMPLES = 3               # example organizations per topic
 # definitions too narrow
@@ -70,58 +78,17 @@ MIN_NARROW_RATIO = 1.0       # suggested when those answers are at least this ma
 # overlaps
 MIN_SHARED = 20              # two entries need this many shared texts to be listed
 TOP_PAIRS = 12               # pairs shown
-MIN_NESTED = 0.6             # suggested when this share of the smaller one's texts match the other too
+MIN_NESTED = 0.5             # shown at the top when this share of the smaller one's texts match the other too
 # our method
-N_LISTED = 8                 # organizations shown in the two lists of vague text
-TOP_JEV_MISSES = 10          # entries shown where Jev scored the better fit too low
+N_LISTED = 12                # organizations shown from the list to find better text for
+TOP_JEV_MISSES = 10          # entries in the table of those Jev scored too low
 
 VAGUE_LINE = ["area_only", "no_subject"]        # the extraction's labels for a line that names no specific work
 VAGUE_TEXT = ["generic", "too_thin"]            # the checker's words for a text that says too little
 
 
 # ---------------------------------------------------------------------------
-# Words for numbers
-# ---------------------------------------------------------------------------
-
-def share_word(k: int, n: int) -> str:
-    """A plain word for k out of n, to start a sentence such as "Nearly all real gaps ..."."""
-    if n == 0 or k == 0:
-        return "None of the"
-    share = k / n
-    if share == 1:
-        return "All"
-    if share == 0.5:
-        return "Half of the"
-    return "Nearly all" if share >= 0.85 else "Most" if share > 0.5 else "Some"
-
-
-def how_often(k: int, n: int) -> str:
-    """A plain word for how often k out of n happens."""
-    if n == 0 or k == 0:
-        return "never"
-    for below, word in [(0.05, "almost never"), (0.2, "rarely"), (0.5, "sometimes"), (0.85, "often"), (1, "almost always")]:
-        if k / n < below:
-            return word
-    return "always"
-
-
-def percent(x: float, of: float) -> str:
-    """x as a percentage of ``of``."""
-    return f"{100 * x / of:.1f}%"
-
-
-def dollars(x: float) -> str:
-    """Dollars in millions or billions."""
-    return f"${x / 1e9:,.1f}B" if x >= 1e9 else f"${x / 1e6:,.0f}M"
-
-
-def suggestion(strength: str, owner: str, action: str, text: str, where: str, n: int = 0, **columns: str) -> dict:
-    """One row of the table in section 4; ``n`` only sets its place there."""
-    return {"strength": strength, "for": owner, "action": action, "suggestion": text, "where": where, "n": n, **columns}
-
-
-# ---------------------------------------------------------------------------
-# 1. Where the mapping stops, and why
+# Where the mapping stops, and why
 # ---------------------------------------------------------------------------
 
 def stop_reasons(settings: MappingSettings) -> dict:
@@ -154,125 +121,57 @@ def label_verdicts(stops: pd.DataFrame, test: dict, settings: MappingSettings) -
     return pd.Series(verdicts, index=stops.index, dtype=object)
 
 
-def stops_section(work: dict, test: dict, settings: MappingSettings) -> tuple[str, list[str], list[dict]]:
-    """Which organizations' work stops above the checked level, the checker's reason and the labeller's view."""
+def stops_detail(work: dict, settings: MappingSettings) -> list[str]:
+    """How many organizations stop at each middle entry, by the checker's reason."""
     top, middle, checked = settings.levels
-    owner, low = settings.taxonomy_owner, settings.check_band[0]
-    paths, stops = work["paths"], work["stops"]
-    reasons = stop_reasons(settings)
     entry = [top, middle]
-
-    n_orgs = stops["uid"].nunique()
-    n_reach = stops.loc[stops["uid"].isin(work["reaches"]), "uid"].nunique()
+    reasons = stop_reasons(settings)
     # a stop with an unanswered question may still reach an entry, so it has no reason yet
-    waiting, answered = stops[stops["waiting"]], stops[~stops["waiting"]]
+    answered = work["stops"][~work["stops"]["waiting"]]
+    if answered.empty:
+        return [f"<p>No work stops at a {middle}.</p>"]
 
-    # the chart: organizations per middle entry and reason, for the entries with the most stops
+    # organizations per middle entry and reason, for the entries with the most stops
     totals = answered.groupby(entry)["uid"].nunique().sort_values(ascending=False).rename("stops")
     shown = totals.head(settings.middle_entries_shown)
     chart = answered.groupby([*entry, "reason"])["uid"].nunique().rename("n").reset_index().merge(shown, on=entry)
-    chart["total"] = chart.merge(paths.groupby(entry)["uid"].nunique().rename("total"), on=entry)["total"]
+    chart["total"] = chart.merge(work["paths"].groupby(entry)["uid"].nunique().rename("total"), on=entry)["total"]
     chart["label"] = chart[middle] + " (" + chart["stops"].map("{:,}".format) + ")"
-    shown_text = (f"all {len(totals)} {middle}s that have one" if len(shown) == len(totals)
-                  else f"the {len(shown)} {middle}s with the most (of {len(totals)})")
     reason_colors = {name: ANSWER_COLORS.get(answer, "#e6e9ed") for answer, name in reasons.items()}
     by_reason = answered.groupby("reason")["uid"].nunique().reindex(list(reasons.values()), fill_value=0)
-
-    # stops that include one of the organization's core lines of work
-    prominence = work["units"].set_index(UNIT_ID)["prominence"]
-    core = work["stopped"][work["stopped"][UNIT_ID].map(prominence) == "core"]
-    n_core = len(answered.merge(core[["uid", *entry]].drop_duplicates(), on=["uid", *entry]))
-
-    # organizations that match a top-level entry and nothing under it
-    goes_deeper = paths.groupby(["uid", top])[middle].apply(lambda names: names.notna().any())
-    top_only = goes_deeper[~goes_deeper].reset_index()[top].value_counts()
-
-    # the labeller's view, on the test sample
-    in_sample = stops[stops["uid"].isin(test["orgs"])]
-    sample = in_sample[~in_sample["waiting"]]
-    verdicts = label_verdicts(sample, test, settings)
-    share = verdicts.value_counts(normalize=True)
-    verdict_names = {
-        "wrong": f"the {middle} itself is wrong", "missed": f"a {checked} under it fits: the mapping missed it",
-        "partly_general": "the labeller stops too: text too vague",
-        "no": f"the labeller stops too: no {checked} fits (a gap)",
-        "partly_adjacent": f"the labeller stops too: related work, not a {checked}'s purpose",
-        "partly_specific": f"the labeller stops too: a {checked}'s definition too narrow"}
-    share = share.reindex(list(verdict_names), fill_value=0)
-    vague, gap = share["partly_general"], share["no"]
-    confirmed = share[ANSWERS_BY_CLOSENESS].sum()
-    # real gaps: where Jev found nothing close, and where the checker called the text too vague
-    is_gap, unread, too_vague = verdicts == "no", sample["answer"] == "", sample["answer"] == "partly_general"
-    n_gaps, n_gaps_unread, n_gaps_vague = is_gap.sum(), (is_gap & unread).sum(), (is_gap & too_vague).sum()
-    few = f", but {n_gaps} {'is' if n_gaps == 1 else 'are'} too few to read" if n_gaps < MIN_GAPS else ""
-
-    headline = (f"More stops come from vague text than from missing {checked}s" if vague > gap
-                else f"More stops point to missing {checked}s than to vague text")
-    waiting_note = (f" {len(waiting):,} of their {len(stops):,} stops (at {waiting['uid'].nunique():,} "
-                    "organizations) touch "
-                    "a checker question with no answer and are left out of the reasons." if len(waiting) else "")
-    summary = (
-        f"<b>{headline}.</b> {n_orgs:,} organizations have work that fits a {middle} but no {checked} under it "
-        f"({n_reach:,} of them reach a {checked} with other work).{waiting_note} On the test sample, the labeller "
-        f"agrees no {checked} can be chosen in {100 * confirmed:.0f}% of the {len(sample)} answered stops, but "
-        f"{'mostly' if vague > confirmed / 2 else 'partly'} because the text is too vague ({100 * vague:.0f}% of all "
-        f"cases); {'only ' if gap < vague else ''}{100 * gap:.0f}% point to a missing {checked}. In "
-        f"{100 * share['wrong']:.0f}% the {middle} itself is wrong, and in {100 * share['missed']:.0f}% the mapping "
-        f"missed a {checked} that fits. {share_word(n_gaps_unread, n_gaps)} real gaps ({n_gaps_unread} of {n_gaps}) "
-        f"are where Jev scored no {checked} close{few}.")
-    html = [
-        "<h2>1. Where the mapping stops, and why</h2>",
-        f"<p>{n_orgs:,} organizations stop at a {middle} at least once ({len(stops):,} organization–{middle} "
-        f"stops). {len(waiting):,} of the stops touch a checker call with no answer yet and are left out here; "
-        f"the chart shows the other {len(answered):,} ({answered['uid'].nunique():,} organizations), at {shown_text}, "
-        f"coloured by the checker's closest answer on that {middle}'s {checked}s. Lightest grey: no {checked} under "
-        f"the {middle} scored {low:g} or more, so the checker never looked; these are the likeliest places for a "
-        f"missing {checked}, or for a {checked} whose Jev question is worded too narrowly. Left: number of "
-        f"organizations. Right: the same, as a share of all organizations matched to the {middle} (stopped there or "
-        f"reaching a {checked} under it).</p>",
-        f"<p class='sub'>{middle}s grouped by {top}: "
+    return [
+        f"<p>Organizations whose work matches the {middle} but none of its {checked}s, by the checker's closest answer: how "
+        f"many (left), and as a share of all organizations matched to the {middle} (right). {len(shown)} of the "
+        f"{len(totals)} {middle}s with a stop are shown, grouped by {top}: "
         + " · ".join(f"<b style='color:{color}'>{escape(name)}</b>" for name, color in label_colors(chart, settings).items())
         + "</p>",
         svg(stop_chart(chart, reason_colors, settings)),
-        "<p>By the checker's closest answer, all answered stops: "
-        + "; ".join(f"{reason} {n:,}" for reason, n in by_reason.items()) + " organizations.</p>",
-        f"<p><b>Core work only.</b> The extraction labels each line of work as core, secondary or minor work for the "
-        f"organization. {n_core:,} of the {len(answered):,} answered stops include a core line of work "
-        f"({n_core / max(len(answered), 1):.0%}).</p>",
-        *([f"<p>Also, {top_only.iloc[0]:,} organizations match {escape(top_only.index[0])} but none of its {middle}s "
-           f"(the {top} where most organizations stop like this; {top_only.sum():,} organization–{top} pairs in "
-           "all).</p>"]
-          if len(top_only) else []),
-        f"<p><b>What the labeller says about these stops</b> ({len(sample)} answered stops among the "
-        f"{len(test['orgs']):,} test organizations; {len(in_sample) - len(sample)} more wait for the checker):</p>",
-        bullets([f"{verdict_names[key]}: {100 * value:.0f}%"
-                 for key, value in share.sort_values(ascending=False, kind="stable").items()]),
-        f"<p>{share_word(n_gaps_unread, n_gaps)} real gaps ({n_gaps_unread} of {n_gaps}"
-        f"{', too few to read' if n_gaps < MIN_GAPS else ''}) are in the grey group, where no {checked} scored close; "
-        f"there, about 1 in {round(unread.sum() / max(n_gaps_unread, 1))} stops is a real gap ({n_gaps_unread} of "
-        f"{unread.sum()}). Stops the checker called too vague {how_often(n_gaps_vague, too_vague.sum())} are "
-        f"({n_gaps_vague} of {too_vague.sum()}). So the full-run counts below show where to look; on the test "
-        f"sample, {n_gaps} of the {len(sample)} stops are real gaps.</p>"]
-    rows = [suggestion("question", owner, "decide", f"whether work that matches {top_only.index[0]} but none of its "
-                       f"{middle}s needs a {middle}", top, top_only.iloc[0], organizations=f"{top_only.iloc[0]:,}")
-            ] if len(top_only) else []
-    return summary, html, rows
+        "<p>All stops: " + "; ".join(f"{reason} {n:,}" for reason, n in by_reason.items()) + " organizations.</p>"]
+
+
+def top_only_question(paths: pd.DataFrame, settings: MappingSettings) -> str:
+    """The question about work that matches a top-level entry and nothing under it, for the entry with the most."""
+    top, middle, _ = settings.levels
+    goes_deeper = paths.groupby(["uid", top])[middle].apply(lambda names: names.notna().any())
+    top_only = goes_deeper[~goes_deeper].reset_index()[top].value_counts()
+    if top_only.empty:
+        return ""
+    return (f"<p style='margin-top:18px'><b>One more question for {settings.taxonomy_owner}:</b> does work that fits "
+            f"{escape(top_only.index[0])} but none of its {middle}s need a {middle} of its own? {top_only.iloc[0]:,} "
+            "organizations have such work.</p>")
 
 
 # ---------------------------------------------------------------------------
-# 2. For the taxonomy: likely missing entries
+# For the taxonomy: topics of specific work without an entry
 # ---------------------------------------------------------------------------
 
 def load_topics(folder: Path) -> dict:
-    """What subject_topics.py wrote for this run: "topics" and "vectors" (None if not made) and "quote" (or None)."""
+    """What subject_topics.py wrote for this run: "topics" (None if not made) and "quote" (or None)."""
     topics_folder = Path(folder) / TOPICS_FOLDER
-
-    def read(name):
-        return pd.read_parquet(topics_folder / name) if (topics_folder / name).exists() else None
     quote_file = topics_folder / "quote.json"
-    topics = read("topics.parquet")
-    return {"topics": None if topics is None else topics.dropna(subset=["topic"]), "vectors": read("topic_vectors.parquet"),
-            "quote": json.loads(quote_file.read_text()) if quote_file.exists() else None}
+    topics_file = topics_folder / "topics.parquet"
+    topics = pd.read_parquet(topics_file).dropna(subset=["topic"]) if topics_file.exists() else None
+    return {"topics": topics, "quote": json.loads(quote_file.read_text()) if quote_file.exists() else None}
 
 
 def split_topic_lines(work: dict, topics: pd.DataFrame | None, settings: MappingSettings) -> dict:
@@ -328,24 +227,6 @@ def example_names(lines: pd.DataFrame, keys: list[str], work: dict) -> pd.Series
     return lines.groupby(keys)["uid"].agg(lambda uids: ", ".join(uids.map(work["names"]).drop_duplicates().head(N_EXAMPLES)))
 
 
-def merge_alike(strong: pd.DataFrame, vectors: pd.DataFrame | None, middle: str) -> pd.Series:
-    """A group number per strong topic: topics of one middle entry that say nearly the same share a number."""
-    group = pd.Series([str(i) for i in range(len(strong))], index=strong.index, dtype=object)
-    if vectors is None:
-        return group
-    vector_of = vectors.set_index([middle, "topic"])["vector"].to_dict()
-    for middle_name, topics in strong.groupby(middle):
-        keys = [(middle_name, topic) for topic in topics["subject_key"]]
-        if len(keys) < 2 or not all(key in vector_of for key in keys):
-            continue
-        matrix = np.vstack([vector_of[key] for key in keys])
-        distance = np.clip(1 - matrix @ matrix.T, 0, None)[np.triu_indices(len(keys), 1)]
-        # "complete": every two topics of a group are this alike, so similar topics don't chain
-        parts = fcluster(linkage(distance, method="complete"), t=1 - MERGE_SIMILARITY, criterion="distance")
-        group.loc[topics.index] = [f"{middle_name}#{part}" for part in parts]
-    return group
-
-
 def topics_note(topics: dict, unit: str, middle: str) -> str:
     """How the subjects were counted; a notice while the topics aren't made."""
     if topics["topics"] is not None:
@@ -360,20 +241,25 @@ def topics_note(topics: dict, unit: str, middle: str) -> str:
             "near-synonyms count apart and few reach the minimum.</div><p>")
 
 
-def missing_section(lines: dict, topics: dict, work: dict, settings: MappingSettings) -> tuple[str, list[str], list[dict]]:
-    """Topics of stopped work that may need a checked-level entry of their own."""
+def count_topics(lines: dict, settings: MappingSettings) -> pd.DataFrame:
+    """One row per topic of stopped work and middle entry, the most organizations first: how many organizations it has,
+    and for how many of them the checker named a missing entry for that work (named)."""
+    key = ["subject_key", settings.levels[1]]
+    missing = lines["missing"]
+    topics = missing.groupby(key)["uid"].nunique().rename("organizations").reset_index()
+    named = missing[missing[UNIT_ID].isin(lines["named"][UNIT_ID])].groupby(key)["uid"].nunique().rename("named")
+    topics = topics.merge(named.reset_index(), on=key, how="left").fillna({"named": 0}).astype({"named": int})
+    return topics.sort_values("organizations", ascending=False)
+
+
+def topics_detail(all_topics: pd.DataFrame, lines: dict, topics: dict, work: dict, settings: MappingSettings) -> list[str]:
+    """The topics of specific work without a checked-level entry, with examples, and the checker's own names."""
     _, middle, checked = settings.levels
-    owner, missing, named = settings.taxonomy_owner, lines["missing"], lines["named"]
+    missing, named = lines["missing"], lines["named"]
     has_topics = topics["topics"] is not None
     unit = "topic" if has_topics else "subject"
     key = ["subject_key", middle]
-
-    # organizations per topic, and how many of them the checker itself named a missing entry for
-    all_topics = missing.groupby(key)["uid"].nunique().rename("organizations").reset_index()
-    all_topics = all_topics.sort_values("organizations", ascending=False)
     topic_names = missing.merge(named[[UNIT_ID, "name"]], on=UNIT_ID).drop_duplicates([*key, "uid", "name"])
-    n_named = topic_names.groupby(key)["uid"].nunique().rename("named").reset_index()
-    all_topics = all_topics.merge(n_named, on=key, how="left").fillna({"named": 0}).astype({"named": int})
 
     # listed: each middle entry's most common topics, and any topic the checker often named an entry for
     enough = all_topics[all_topics["organizations"] >= MIN_TOPIC_ORGS]
@@ -382,12 +268,6 @@ def missing_section(lines: dict, topics: dict, work: dict, settings: MappingSett
     entry_size = missing.groupby(middle)["uid"].nunique()
     listed = (listed.assign(size=listed[middle].map(entry_size))
               .sort_values(["size", "organizations"], ascending=False).drop(columns="size"))
-
-    # the short table: one row per middle entry
-    texts = listed["subject_key"] + " (" + listed["organizations"].astype(str) + " / " + listed["named"].astype(str) + ")"
-    column = f"top {unit}s (organizations / the checker named a missing {checked} for)"
-    short = texts.groupby(listed[middle], sort=False).agg("; ".join).rename(column).reset_index()
-    short.insert(1, "organizations with stopped work", short[middle].map(entry_size))
 
     # the full table, with examples and the subjects behind each topic
     def per_topic(series, default):
@@ -417,80 +297,35 @@ def missing_section(lines: dict, topics: dict, work: dict, settings: MappingSett
     n_elsewhere, n_lines = lines["n_elsewhere"], lines["n_lines"]
     if settings.leave_out_placed_elsewhere:
         left_out = (f"<p>Left out: {n_elsewhere:,} of {n_lines:,} stopped lines of work "
-                    f"({percent(n_elsewhere, n_lines)}) that also match a {checked} under another {middle}: the work "
+                    f"({100 * n_elsewhere / max(n_lines, 1):.0f}%) that also match a {checked} under another {middle}: the work "
                     f"has a {checked} already, and only this {middle} stops ({lines['n_orgs_elsewhere_only']:,} "
                     "organizations drop out entirely)")
         if settings.leave_out_better_existing:
             left_out += (f"; and {lines['n_better']:,} of the other {lines['n_left']:,} for which the checker named an existing "
-                         f"{checked} as a better fit (one Jev scored too low to ask about; see For our method)")
+                         f"{checked} as a better fit (one Jev scored too low to ask about)")
         left_out += ".</p>"
     else:
         left_out = (f"<p>{n_elsewhere:,} of these {n_lines:,} stopped lines of work "
-                    f"({percent(n_elsewhere, n_lines)}) also match a {checked} under another {middle}: the work has "
+                    f"({100 * n_elsewhere / max(n_lines, 1):.0f}%) also match a {checked} under another {middle}: the work has "
                     f"a {checked} already, and only this {middle} stops. They are kept in the counts; the full table "
                     f"shows how many each {unit} has.</p>")
-    name_counts = named.groupby("name")["uid"].nunique().sort_values(ascending=False)
-    names_shown = name_counts.head(N_NAMED_SHOWN)
-    n_narrow_orgs, n_named_orgs = lines["widen"]["uid"].nunique(), named["uid"].nunique()
-
-    def listing(rows):
-        return "; ".join(f"{name} in {entry} ({n:,})" for name, entry, n in
-                         zip(rows["subject_key"], rows[middle], rows["organizations"]))
-    unit_words = "topics" if has_topics else "subjects (as written; the topics aren't made yet)"
-    summary = (f"<b>For the taxonomy ({owner}): {unit_words} that may need a {checked}</b> (the extraction's own "
-               f"subject of specific work that stops at a {middle} and isn't called too vague; organizations): "
-               f"{listing(all_topics.head(3))}. Next: {listing(all_topics.iloc[3:8])}.")
-    html = [
-        f"<h3>Likely missing {checked}s</h3>",
-        f"<p><b>The aim:</b> {checked}s that could be added to a {middle} so it reflects the work organizations "
-        f"actually do there. Work that already has a {checked} elsewhere (it matches one, or the checker named an "
-        f"existing one as a better fit) is left out: for that work the {middle} match is the problem, not a missing "
-        f"{checked}.</p>" if settings.leave_out_placed_elsewhere and settings.leave_out_better_existing else "",
-        f"<p>The extraction writes a short subject for each line of work. Here: the subjects of lines of work that "
-        f"match a {middle} but no {checked} under it, that the extraction calls specific and the checker doesn't call "
-        f"too vague ({lines['n_orgs']:,} organizations). Left out: {n_narrow_orgs:,} organizations whose closest "
-        f"answer is 'a {checked}'s definition too narrow' and for whom the checker named no missing {checked}; they "
-        "point at an existing one to widen and are listed under Definitions too narrow. "
-        f"{topics_note(topics, unit, middle)}Each {middle}'s {PER_MIDDLE_TOPICS} most common {unit}s (with at least "
-        f"{MIN_TOPIC_ORGS} organizations each), plus any {unit} for which the checker named a missing {checked} for "
-        f"at least {MIN_TOPIC_ORGS} organizations; {middle}s with the most such organizations first. A common {unit} "
-        f"is a place to look, not proof that one is missing: read the examples (open the full table below).{loose}</p>",
-        html_table(short) if len(short) else f"<p>No {unit} reaches {MIN_TOPIC_ORGS} organizations.</p>",
+    names_shown = named.groupby("name")["uid"].nunique().sort_values(ascending=False).head(N_NAMED_SHOWN)
+    names_shown = names_shown.rename_axis("name the checker gave").rename("organizations").reset_index()
+    return [
+        f"<p>The extraction writes a short subject for each line of work. {topics_note(topics, unit, middle)}Listed: each "
+        f"{middle}'s {PER_MIDDLE_TOPICS} most common {unit}s with at least {MIN_TOPIC_ORGS} organizations, and any other "
+        f"{unit} for which the checker named a missing {checked} for at least {MIN_TOPIC_ORGS}.{loose}</p>",
+        html_table(full) if len(full) else f"<p>No {unit} reaches {MIN_TOPIC_ORGS} organizations.</p>",
         left_out,
-        f"<details><summary>Each {unit} with examples</summary>", html_table(full), "</details>",
-        f"<p>The checker also named a missing {checked} for {n_named_orgs:,} organizations, in its own words "
-        f"({len(name_counts):,} different names as written, so near-synonyms count apart). The tables above join "
-        "these by line of work: the checker named one on a line of work counted above for "
-        f"{topic_names['uid'].nunique():,} of the {n_named_orgs:,} organizations (the tables show each {middle}'s "
-        f"largest {unit}s only). Its other names come from texts left out of the counts (descriptions, vague lines, "
-        f"lines that reached a {checked}).</p>",
-        f"<details><summary>The {N_NAMED_SHOWN} names the checker gave most often (organizations)</summary>"
-        + html_table(names_shown.rename_axis("name the checker gave").rename("organizations").reset_index()) + "</details>"]
-
-    # suggestions: a topic both the extraction and the checker point to is a strong one
-    strong = listed[listed["named"] >= MIN_TOPIC_ORGS]
-    others = listed.drop(strong.index)
-    rows = []
-    for _, group in strong.groupby(merge_alike(strong, topics["vectors"], middle), sort=False):
-        orgs = missing.merge(group[key], on=key)["uid"].unique()
-        n_group_named = topic_names.merge(group[key], on=key)["uid"].nunique()
-        rows.append(suggestion("strong", owner, f"add a {checked}", " / ".join(group["subject_key"]), group[middle].iloc[0],
-                               len(orgs), organizations=f"{len(orgs):,}", funding=dollars(work["funding"].loc[orgs].sum()),
-                               **{"checker named one": f"{n_group_named:,}"}))
-    if len(others):
-        n_orgs = missing.merge(others[key], on=key)["uid"].nunique()
-        largest = others.sort_values("organizations", ascending=False).head(3)
-        largest = "; ".join(f"{name} ({n:,})" for name, n in zip(largest["subject_key"], largest["organizations"]))
-        rows.append(suggestion("check", owner, f"read the {unit}s", f"the other {len(others)} {unit}s in section 2 (largest: "
-                               f"{largest})", f"{others[middle].nunique()} {middle}s", n_orgs, organizations=f"{n_orgs:,}"))
-    return summary, html, rows
+        f"<details><summary>The {len(names_shown)} names the checker gave most often for a missing {checked}, in its own "
+        "words</summary>", html_table(names_shown), "</details>"]
 
 
 # ---------------------------------------------------------------------------
-# 2. For the taxonomy: definitions too narrow, and entries that overlap
+# For the taxonomy: definitions too narrow, and entries that overlap
 # ---------------------------------------------------------------------------
 
-def narrow_section(lines: dict, work: dict, unit: str, page: dict, settings: MappingSettings) -> tuple[list[str], list[dict]]:
+def narrow_detail(lines: dict, work: dict, unit: str, page: dict, settings: MappingSettings) -> list[str]:
     """Checked-level entries whose definition leaves out work that almost fits."""
     _, middle, checked = settings.levels
     answers = work["checks"][work["checks"]["answer"] == "partly_specific"]
@@ -532,22 +367,18 @@ def narrow_section(lines: dict, work: dict, unit: str, page: dict, settings: Map
                  f"definition too narrow' and it named no missing {checked}, with the {checked} it said almost fits "
                  f"(at least {MIN_NARROW_TOPIC_ORGS} organizations).</p>",
                  html_table(table.rename(columns={checked: f"{checked} to widen", "subject_key": unit}))]
-    to_widen = sorted(set(worst[checked]) | set(table[checked]))
-    rows = [suggestion("check", settings.taxonomy_owner, "widen the definition", ", ".join(to_widen), f"{checked}s")
-            ] if to_widen else []
-    return html, rows
+    return html
 
 
-def overlap_section(work: dict, settings: MappingSettings) -> tuple[list[str], list[dict]]:
-    """Pairs of checked-level entries that match the same texts."""
+def overlapping_pairs(work: dict, settings: MappingSettings) -> pd.DataFrame:
+    """Pairs of checked-level entries that share at least MIN_SHARED texts, the most nested first: smaller, larger,
+    shared (texts), n_small (the smaller one's texts), inside (shared / n_small) and where (same middle entry or not)."""
     _, middle, checked = settings.levels
-    owner = settings.taxonomy_owner
     matches = work["paths"].dropna(subset=[checked])[[UNIT_ID, middle, checked]].drop_duplicates()
     pairs = matches.merge(matches, on=UNIT_ID, suffixes=("_a", "_b"))
     pairs = pairs[pairs[f"{checked}_a"] < pairs[f"{checked}_b"]]                # each pair once
     pairs = pairs.groupby([f"{checked}_a", f"{checked}_b", f"{middle}_a", f"{middle}_b"]).size().rename("shared").reset_index()
     pairs = pairs[pairs["shared"] >= MIN_SHARED]
-    n_pairs = len(pairs)
 
     # the smaller entry of each pair, and how much of it lies inside the other
     a, b = pairs[f"{checked}_a"], pairs[f"{checked}_b"]
@@ -555,210 +386,124 @@ def overlap_section(work: dict, settings: MappingSettings) -> tuple[list[str], l
     pairs = pairs.assign(smaller=a.where(n_a <= n_b, b), larger=b.where(n_a <= n_b, a), n_small=np.minimum(n_a, n_b))
     pairs["inside"] = pairs["shared"] / pairs["n_small"]
     pairs["where"] = np.where(pairs[f"{middle}_a"] == pairs[f"{middle}_b"], f"same {middle}", f"different {middle}s")
-    pairs = pairs.sort_values("inside", ascending=False).head(TOP_PAIRS)
+    pairs = pairs.sort_values("inside", ascending=False)
+    return pairs.reset_index(drop=True)
+
+
+def overlap_detail(all_pairs: pd.DataFrame, settings: MappingSettings) -> list[str]:
+    """The chart of the most nested pairs."""
+    _, middle, checked = settings.levels
+    if all_pairs.empty:
+        return [f"<h3>{checked}s that overlap</h3>", f"<p>No pair shares {MIN_SHARED} texts or more.</p>"]
+    pairs = all_pairs.head(TOP_PAIRS).copy()
     pairs["label"] = pairs["smaller"] + "  →  " + pairs["larger"]
     pairs["tip"] = [f"{shared} of the {n} texts matched to {small} also match {large} ({100 * inside:.0f}%)"
                     for shared, n, small, large, inside in
                     zip(pairs["shared"], pairs["n_small"], pairs["smaller"], pairs["larger"], pairs["inside"])]
-    nested = pairs[pairs["inside"] >= MIN_NESTED]
-    html = [
+    return [
         f"<h3>{checked}s that overlap</h3>",
-        f"<p>Pairs of {checked}s that match the same texts (at least {MIN_SHARED} shared; {n_pairs} pairs, the "
+        f"<p>Pairs of {checked}s that match the same texts (at least {MIN_SHARED} shared: {len(all_pairs)} pairs, the "
         f"{len(pairs)} most nested shown). Read 'A → B' as: this share of A's texts also match B (A is the smaller). "
-        f"Blue: both in the same {middle}; orange: different {middle}s. More than one {checked} can fit a text, so "
-        f"overlap is not an error; but where most of A's work also matches B ({100 * MIN_NESTED:.0f}% or more; "
-        f"{len(nested)} pairs), the table at the end suggests asking {owner} to say how they differ, or whether A is "
-        "part of B.</p>",
-        svg(overlap_chart(pairs, settings)) if len(pairs) else "<p>No pair shares that many texts.</p>"]
-    rows = [suggestion("question", owner, "say how they differ",
-                       "; ".join(f"{small} / {large}" for small, large in zip(nested["smaller"], nested["larger"])),
-                       f"{len(nested)} overlapping pairs")] if len(nested) else []
-    return html, rows
+        f"Blue: both in the same {middle}; orange: different {middle}s.</p>",
+        svg(overlap_chart(pairs, settings))]
 
 
-def boundary_rows(work: dict, page: dict, settings: MappingSettings) -> list[dict]:
+def boundary_questions(work: dict, page: dict, settings: MappingSettings) -> list[str]:
     """The project's own questions about where an entry's line falls, with how many organizations are near it."""
-    checks, checked = work["checks"], settings.checked_level
-    near = checks[checks["answer"].isin(["partly_adjacent", "partly_specific"])].groupby(checked)["uid"].nunique()
-    return [suggestion("question", settings.taxonomy_owner, "decide", question, name, near.get(name, 0),
-                       organizations=f"{near.get(name, 0):,}") for name, question in page.get("boundary_questions", [])]
+    checks, questions = work["checks"], page.get("boundary_questions", [])
+    if not questions:
+        return []
+    near = checks[checks["answer"].isin(["partly_adjacent", "partly_specific"])]
+    near = near.groupby(settings.checked_level)["uid"].nunique()
+    return [f"<h3>Other questions for {settings.taxonomy_owner}</h3>",
+            bullets([f"{name}: {question} ({near.get(name, 0):,} organizations are close to it)" for name, question in questions])]
 
 
 # ---------------------------------------------------------------------------
-# 3. For extraction and for our method
+# For extraction and for our method
 # ---------------------------------------------------------------------------
 
-def better_text_candidates(work: dict, settings: MappingSettings) -> dict:
+def better_text_candidates(work: dict, settings: MappingSettings) -> pd.DataFrame:
     """
-    Organizations that better text might place: they reach no checked-level entry, and both the extraction and the
-    checker call every line of theirs the checker read vague.
-
-    Returns:
-        dict with "table" (one row per organization, the most funding first), "activity" (one such line of each) and
-        "n_waiting" (organizations left off because a question about them has no answer).
+    Organizations that better text might place. They reach no checked-level entry, and by the checker's answers their
+    text is too vague in one of two ways: every stop of theirs is "too vague", or every line of work the checker read is
+    vague to both the extraction and the checker. One row per organization, the most funding first.
     """
     top, middle, _ = settings.levels
-    lines, paths, checks = work["lines"], work["paths"], work["checks"]
+    lines, paths, checks, stops = work["lines"], work["paths"], work["checks"], work["stops"]
+    too_vague = checks[checks["answer"] == "partly_general"]
+
+    every_stop_vague = (stops["answer"] == "partly_general").groupby(stops["uid"]).all()
     checker_view = work["calls"].set_index(UNIT_ID)["text_quality"]
     read = lines[lines[UNIT_ID].isin(checker_view.index)]
     read = read.assign(both_vague=read["specificity"].isin(VAGUE_LINE) & read[UNIT_ID].map(checker_view).isin(VAGUE_TEXT))
-    all_vague = read.groupby("uid")["both_vague"].all()
-    candidates = all_vague[all_vague].index.difference(work["reaches"])
-    waiting = candidates.intersection(checks.loc[~checks["answered"], "uid"].unique())
-    candidates = candidates.difference(waiting)
+    every_line_vague = read.groupby("uid")["both_vague"].all()
+    candidates = every_stop_vague[every_stop_vague].index.union(every_line_vague[every_line_vague].index)
+    candidates = candidates.difference(work["reaches"])
+    # an unanswered question could still place an organization
+    candidates = candidates.difference(checks.loc[~checks["answered"], "uid"].unique())
 
     # where each one's mapping stops
     stops_at = pd.Series("no match", index=candidates)
     stops_at[candidates.isin(paths["uid"])] = f"a {top} only"
     stops_at[candidates.isin(paths.loc[paths[middle].notna(), "uid"])] = f"a {middle}"
-    # the lines both call vague, and one of the checker's reasons
+    # the lines both call vague
     vague_lines = read[read["both_vague"]].sort_values(["uid", "activity_index"])
     line_text = vague_lines["activity"] + ": " + vague_lines["what_happens"].fillna("")
-    reasons = checks[checks[UNIT_ID].isin(vague_lines[UNIT_ID]) & (checks["answer"] == "partly_general")]
     table = pd.DataFrame({
         "uid": candidates, "Organization": candidates.map(work["names"]), "Website": candidates.map(work["orgs"]["Website"]),
         "mapping_stops_at": stops_at.to_numpy(), "funding_usd": candidates.map(work["funding"]),
+        "every_stop_too_vague": candidates.isin(every_stop_vague[every_stop_vague].index),
+        "every_line_read_is_vague": candidates.isin(every_line_vague[every_line_vague].index),
         "lines_of_work": candidates.map(lines.groupby("uid").size()),
         "lines_the_checker_read": candidates.map(read.groupby("uid").size()),
         "vague_lines": candidates.map(line_text.groupby(vague_lines["uid"]).agg(" | ".join)),
-        "checker_reason": candidates.map(reasons.drop_duplicates("uid").set_index("uid")["reason"])})
-    return {"table": table.sort_values("funding_usd", ascending=False), "n_waiting": len(waiting),
-            "activity": vague_lines.drop_duplicates("uid").set_index("uid")["activity"],
-            "read": read["uid"].unique()}
+        "checker_reason": candidates.map(too_vague.drop_duplicates("uid").set_index("uid")["reason"])})
+    return table.sort_values("funding_usd", ascending=False)
 
 
-def vague_section(work: dict, out_folder: Path, settings: MappingSettings) -> tuple[str, list[str], list[dict]]:
-    """Organizations the mapping can't place because their text says too little. Writes the list to try better text for."""
-    top, middle, checked = settings.levels
-    stops, checks, lines, funding = work["stops"], work["checks"], work["lines"], work["funding"]
-    all_funding, n_all = funding.sum(), len(funding)
-    in_millions = "funding ($M, as in our data)"
-
-    # organizations whose every stop is "too vague"
-    only_vague = ((stops["answer"] == "partly_general") & ~stops["waiting"]).groupby(stops["uid"]).all()
-    vague_orgs = only_vague[only_vague].index
-    largest = funding.loc[vague_orgs].sort_values(ascending=False).head(N_LISTED)
-    stop_keys = stops.set_index(["uid", middle]).index
-    reasons = checks[(checks["answer"] == "partly_general") & checks.set_index(["uid", middle]).index.isin(stop_keys)]
-    vague_table = pd.DataFrame({
-        "Organization": largest.index.map(work["names"]), in_millions: (largest / 1e6).map("{:,.0f}".format).to_numpy(),
-        "stops at": largest.index.map(stops.groupby("uid")[middle].agg(lambda names: "; ".join(sorted(set(names))))),
-        "why the checker found it too vague": largest.index.map(reasons.drop_duplicates("uid").set_index("uid")["reason"])})
-    from_description = (work["orgs"]["text_status"] == "lines of work from description").sum()
-
-    # the extraction's own label for the same lines
-    says_vague = lines.set_index(UNIT_ID)["specificity"].isin(VAGUE_LINE)
-    stopped = work["stopped"][work["stopped"][UNIT_ID].isin(lines[UNIT_ID]) & ~work["stopped"]["waiting"]]
-    stopped_vague, checker_vague = stopped[UNIT_ID].map(says_vague), stopped["answer"] == "partly_general"
-    only_areas = lines["specificity"].isin(VAGUE_LINE).groupby(lines["uid"]).all()
-    area_orgs, other_orgs = only_areas[only_areas].index, only_areas[~only_areas].index
-
-    # the list to try better text for
-    found = better_text_candidates(work, settings)
-    table, candidates = found["table"], found["table"]["uid"]
-    Path(out_folder).mkdir(parents=True, exist_ok=True)
-    table.to_csv(Path(out_folder) / CANDIDATES_FILE, index=False)
-    print(f"Wrote {Path(out_folder) / CANDIDATES_FILE} ({len(table):,} organizations)")
-    n_at = table["mapping_stops_at"].value_counts()
-    n_middle, n_top, n_none = (n_at.get(name, 0) for name in [f"a {middle}", f"a {top} only", "no match"])
-    n_both_lists = candidates.isin(vague_orgs).sum()
+def better_text_detail(table: pd.DataFrame, work: dict, settings: MappingSettings) -> list[str]:
+    """Where the organizations of better_text_candidates stop, and the largest of them."""
+    checked = settings.checked_level
+    if table.empty:
+        return ["<p>None.</p>"]
+    where = "; ".join(f"{n:,} match nothing" if place == "no match" else f"{n:,} stop at {place}"
+                      for place, n in table["mapping_stops_at"].value_counts().items())
+    funding = table["funding_usd"].sum()
     first = table.head(N_LISTED)
     first = pd.DataFrame({
-        "Organization": first["Organization"], in_millions: (first["funding_usd"] / 1e6).map("{:,.0f}".format),
-        "lines of work": first["lines_of_work"], "mapping stops at": first["mapping_stops_at"],
-        "a line of work both call vague": first["uid"].map(found["activity"])})
-    waiting_note = (f"; and {found['n_waiting']:,} that would be on it but have a checker call with no answer yet"
-                    if found["n_waiting"] else "")
-
-    summary = (
-        f"<b>For extraction ({METHOD_OWNER}).</b> {len(vague_orgs):,} organizations "
-        f"({percent(len(vague_orgs), n_all)} of all organizations, "
-        f"{percent(funding.loc[vague_orgs].sum(), all_funding)} of all funding) stop only because their texts are "
-        f"too vague, by the checker's answers; better text may place them (not tested). Separately, {len(table):,} "
-        f"organizations reach no {checked} and every line of theirs the checker read is vague to both the extraction "
-        f"and the checker: {n_middle:,} stop at a {middle}, {n_top:,} at a {top} only, {n_none:,} match nothing "
-        f"({n_both_lists:,} overlap with the {len(vague_orgs):,}).")
-    html = [
-        f"<p><b>Text too vague.</b> {len(vague_orgs):,} organizations stop at a {middle} only because their texts are "
-        f"too vague ({percent(funding.loc[vague_orgs].sum(), all_funding)} of all funding). Separately, "
-        f"{from_description:,} organizations ({percent(from_description, n_all)} of all organizations) got their "
-        "lines of work from their short description, with no usable website text. The largest of the too-vague ones, "
-        "with the checker's reason:</p>",
-        html_table(vague_table),
-        "<p><b>What the extraction itself says.</b> It labels each line of work as specific (says what the work is), "
-        "naming only an area, or with no subject.</p>",
-        bullets([
-            f"{100 * says_vague.mean():.1f}% of all lines of work name only an area or have no subject.",
-            "Among stopped lines of work with every checker answer in: "
-            f"{100 * stopped_vague[checker_vague].mean():.1f}% of those the checker calls too vague, and "
-            f"{100 * stopped_vague[~checker_vague].mean():.1f}% of the others.",
-            f"{len(area_orgs):,} organizations have only such lines "
-            f"({percent(funding.loc[area_orgs].sum(), all_funding)} of all funding). "
-            f"{100 * area_orgs.isin(work['reaches']).mean():.1f}% of them reach a {checked}, against "
-            f"{100 * other_orgs.isin(work['reaches']).mean():.1f}% of organizations with at least one specific line."]),
-        f"<p><b>Organizations to try better text for: {len(table):,}</b> "
-        f"({percent(table['funding_usd'].sum(), all_funding)} of all funding). They reach no {checked}, and every "
-        "line of theirs the checker read is vague to both the extraction and the checker. We count only lines where "
-        "both agree, because the extraction alone flags many lines the checker reads as specific enough.</p>",
-        bullets([
-            f"Where their mapping stops: {n_middle:,} at a {middle}, {n_top:,} at a {top} only, {n_none:,} match "
-            "nothing.",
-            f"{n_both_lists:,} of them are also among the {len(vague_orgs):,} above whose every stop is too vague.",
-            f"Not on the list: {(~area_orgs.isin(found['read'])).sum():,} of the {len(area_orgs):,} organizations "
-            f"with only area lines, because the checker read none of their lines (no {checked} scored in its "
-            f"band){waiting_note}.",
-            f"Better text (another page of the site, or a fuller description) might let them reach a {checked}. "
-            "This is not tested."]),
-        f"<p>The full list: <a href='{CANDIDATES_FILE}'>{CANDIDATES_FILE}</a> (one row per organization, largest "
-        "funding first: where its mapping stops, the text both call vague, and one of the checker's reasons). The "
-        "largest:</p>",
-        html_table(first)]
-    start_with = f"; start with the {len(table):,} vague to both models ({CANDIDATES_FILE})" if len(table) else ""
-    rows = [suggestion("strong", METHOD_OWNER, "get richer text", "organizations whose every stop is 'too vague' (re-scrape or "
-                       f"extract more detail){start_with}", "texts", len(vague_orgs), organizations=f"{len(vague_orgs):,}",
-                       funding=dollars(funding.loc[vague_orgs].sum()))]
-    return summary, html, rows
+        "Organization": first["Organization"], "funding ($M, as in our data)": (first["funding_usd"] / 1e6).map("{:,.0f}".format),
+        "stops at": first["mapping_stops_at"], "why the checker found it too vague": first["checker_reason"]})
+    return [
+        f"<p>They reach no {checked}, and either every stop is too vague by the checker's answers, or every line of work the "
+        f"checker read is vague to both the extraction and the checker. {where}. Together they hold ${funding / 1e9:,.1f}B, "
+        f"{100 * funding / max(work['funding'].sum(), 1):.1f}% of all funding. The full list: <a href='{CANDIDATES_FILE}'>"
+        f"{CANDIDATES_FILE}</a>. The largest:</p>", html_table(first)]
 
 
-def jev_section(work: dict, settings: MappingSettings) -> tuple[str, list[str], list[dict]]:
-    """Texts for which the checker named a better entry than those Jev scored high enough to ask about."""
+def low_scores_detail(low: pd.DataFrame, work: dict, settings: MappingSettings) -> list[str]:
+    """The entries Jev most often scored too low, with the subjects of their specific lines of work."""
     top, middle, checked = settings.levels
-    better, calls = work["better"], work["calls"]
-    n_other_level = (calls["better_id"] != "").sum() - len(better)
-
-    # the ones the mapping doesn't have
-    matched = work["paths"].dropna(subset=[checked]).set_index([UNIT_ID, checked]).index
-    new = better[~better.set_index([UNIT_ID, "better"]).index.isin(matched)]
-    counts = new.groupby("better")[UNIT_ID].nunique().sort_values(ascending=False)
-    table = counts.head(TOP_JEV_MISSES).rename_axis(checked).rename("texts").reset_index()
+    n_better, n_new = len(work["better"]), low[UNIT_ID].nunique()
+    n_other_level = (work["calls"]["better_id"] != "").sum() - n_better
+    table = low.groupby("better")[UNIT_ID].nunique().sort_values(ascending=False).head(TOP_JEV_MISSES)
+    table = table.rename_axis(checked).rename("texts").reset_index()
 
     # what the extraction says about those lines: mostly specific lines point to Jev's question, vague ones to the text
-    lines = new.merge(work["lines"][[UNIT_ID, "specificity", "subject"]], on=UNIT_ID)
-    specific = lines[lines["specificity"] == "specific"]
-    share = (lines["specificity"] == "specific").groupby(lines["better"]).mean()
-    subjects = specific.dropna(subset=["subject"])
+    lines = low[low["kind"] != "description"]
+    share = (lines["kind"] == "specific").groupby(lines["better"]).mean()
+    subjects = lines[(lines["kind"] == "specific") & lines["subject"].notna()]
     subjects = subjects["subject"].map(subject_key).groupby(subjects["better"]).agg(
         lambda names: "; ".join(f"{name} ({n})" for name, n in names.value_counts().head(5).items()))
     table["of them lines of work"] = table[checked].map(lines.groupby("better")[UNIT_ID].nunique()).fillna(0).astype(int)
     table["specific (extraction)"] = table[checked].map(share.map("{:.0%}".format))
     table["most common subjects of the specific lines"] = table[checked].map(subjects)
-
-    most_often = ", ".join(counts.head(3).index)
-    summary = (f"<b>For our method ({METHOD_OWNER}).</b> In {len(new):,} texts the checker suggested a better "
-               f"{checked} that Jev had scored too low to match, most often {most_often}. Rewording those "
-               f"{checked}s' Jev questions could fix this (not tested).")
-    other_level = (f"; in {n_other_level:,} more it suggested a {top} or {middle}, not counted here" if n_other_level else "")
-    html = [
-        f"<p><b>Jev's questions.</b> In {len(new):,} texts the checker suggested a better {checked} that Jev had "
-        f"scored too low to match. (It suggested a {checked} in {len(better):,} texts in all, but in "
-        f"{len(better) - len(new):,} the mapping had matched it already{other_level}.) Rewording these {checked}s' "
-        "questions would mean re-scoring them with Jev; no new labels are needed. Which to reword: where most of the "
-        "lines are specific, their subjects show the kind of work the question misses; where most name only an area, "
-        "better text is "
-        "the likelier fix.</p>", html_table(table)]
-    rows = [suggestion("check", METHOD_OWNER, "reword Jev's question", f"{checked}s Jev scores too low ({len(new):,} texts), "
-                       f"largest: {most_often}", "Jev", len(new))] if len(new) else []
-    return summary, html, rows
+    other_level = (f"; in {n_other_level:,} more it named a {top} or {middle}, not counted here" if n_other_level else "")
+    return [
+        f"<p>The checker named a better {checked} in {n_better:,} texts, but in {n_better - n_new:,} the mapping had matched "
+        f"it already{other_level}. Rewording these {checked}s' questions would mean re-scoring them with Jev; no new labels "
+        "are needed. Where most of the lines are specific, their subjects show the kind of work the question misses; where "
+        "most name only an area, better text is the likelier fix.</p>", html_table(table)]
 
 
 # ---------------------------------------------------------------------------
@@ -819,26 +564,6 @@ def terms_box(work: dict, test: dict, settings: MappingSettings) -> str:
         f"about the taxonomy; <b>for {METHOD_OWNER}</b>: about the extraction and our method.</div>")
 
 
-def suggestions_section(rows: list[dict], unit: str, settings: MappingSettings) -> list[str]:
-    """Every suggestion, the strongest first."""
-    _, middle, checked = settings.levels
-    columns = ["strength", "for", "action", "suggestion", "where", "organizations", "checker named one", "funding"]
-    table = pd.DataFrame(rows).assign(rank=lambda t: t["strength"].map(STRENGTHS.index))
-    table = table.sort_values(["rank", "n"], ascending=[True, False]).reindex(columns=columns)
-    merged = (f"Topics in one {middle} whose subjects mean nearly the same (embeddings at least {MERGE_SIMILARITY:g} "
-              "alike) "
-              "are merged into one row. " if unit == "topic" else
-              "Until the topics are made, subjects are rows as written, so near-synonyms are separate rows. ")
-    return [
-        "<h2>4. All suggestions</h2>",
-        f"<p>Ranked by how many signals agree, then by organizations. <b>Strong</b>: two signals agree (for a new "
-        f"{checked}, the extraction's {unit} and the checker naming a missing {checked} for the same work; for "
-        "better text, the extraction and the checker both calling it vague). <b>Check</b>: one signal, worth a look. "
-        f"<b>Question</b>: a decision for {settings.taxonomy_owner}. {merged}Sections 2 and 3 hold the detail behind "
-        "each "
-        "row.</p>", html_table(table)]
-
-
 def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page: dict) -> Path:
     """
     Write Report 4 for one run, and the list of organizations to try better text for.
@@ -855,49 +580,71 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         The page's path.
     """
     top, middle, checked = settings.levels
-    owner, (low, high) = settings.taxonomy_owner, settings.check_band
     work = load_work(folder, settings)
     record, topics = work["record"], load_topics(folder)
     test = load_test_sample(record["label_runs"]["test"], settings)
-    unit = "topic" if topics["topics"] is not None else "subject"
+    n_all, n_test, stops = len(work["orgs"]), len(test["orgs"]), work["stops"]
+    has_topics = topics["topics"] is not None
+
+    # specific work without a checked-level entry
     lines = split_topic_lines(work, topics["topics"], settings)
+    table, all_topics = specific_work_table(work, lines["missing"], settings), count_topics(lines, settings)
+    # the labeller's view of the test organizations' stops
+    sample = stops[stops["uid"].isin(test["orgs"]) & ~stops["waiting"]]
+    verdicts = label_verdicts(sample, test, settings)
+    tested = tested_stops(sample, verdicts, test, n_all)
+    # entries that overlap
+    pairs = overlapping_pairs(work, settings)
+    nested = pairs[pairs["inside"] >= MIN_NESTED]
+    matched = work["paths"].dropna(subset=[checked]).drop_duplicates([UNIT_ID, checked])
+    share_several = 100 * (matched.groupby(UNIT_ID).size() > 1).mean()
+    # entries Jev scores too low, and organizations to find better text for
+    low = scored_too_low(work, settings)
+    better_text = better_text_candidates(work, settings)
+    Path(out_folder).mkdir(parents=True, exist_ok=True)
+    better_text.to_csv(Path(out_folder) / CANDIDATES_FILE, index=False)
+    print(f"Wrote {Path(out_folder) / CANDIDATES_FILE} ({len(better_text):,} organizations)")
 
-    stops_summary, stops_html, stops_rows = stops_section(work, test, settings)
-    missing_summary, missing_html, missing_rows = missing_section(lines, topics, work, settings)
-    narrow_html, narrow_rows = narrow_section(lines, work, unit, page, settings)
-    overlap_html, overlap_rows = overlap_section(work, settings)
-    vague_summary, vague_html, vague_rows = vague_section(work, out_folder, settings)
-    jev_summary, jev_html, jev_rows = jev_section(work, settings)
-    checker_row = suggestion("check", METHOD_OWNER, "test a checker", f"for {top}s and {middle}s, on a new test sample",
-                             f"{top}s and {middle}s")
-    rows = [*missing_rows, *narrow_rows, *overlap_rows, *boundary_rows(work, page, settings), *stops_rows, *vague_rows,
-            *jev_rows, checker_row]
+    n_stop, n_stop_elsewhere = stops["uid"].nunique(), stops.loc[stops["uid"].isin(work["reaches"]), "uid"].nunique()
+    subtitle = (f"Based on the mapping of {n_all:,} organizations. {n_stop:,} of "
+                f"them ({100 * n_stop / n_all:.0f}%) have some work that matches a {middle} but no {checked} under it. "
+                f"Of these, {n_stop_elsewhere:,} still match a {checked} with their other work.")
+    # the checker can name a missing entry only for work it has read
+    unread = (stops["answer"] == "").groupby(stops[middle]).mean()
+    unread = ", ".join(unread[unread > 0.5].index)
+    unread_note = (f" It read less than half of the work that stops in: {escape(unread)} (Jev scored no {checked} there high "
+                   "enough), so a 0 there says little." if unread else "")
+    folds = [
+        more("Words used here, and how these numbers were made", [
+            terms_box(work, test, settings),
+            f"<p>The three topics under each {middle} are the subjects of its specific work for which the checker named a "
+            f"missing {checked} most often. The checker can only name one for work it has read.{unread_note} Matches are "
+            f"counted as the rule made them, before the export moves stopped texts down to an entry their organization "
+            f"reached. {settings.deepest_level_plural} are not covered.</p>"]),
+        more(f"Every {'topic' if has_topics else 'subject'}, with examples", topics_detail(all_topics, lines, topics, work, settings)),
+        more(f"Where work stops, by {middle}", stops_detail(work, settings)),
+        more(f"The {len(better_text):,} organizations to find better text for", better_text_detail(better_text, work, settings)),
+        more(f"More on the {checked}s that Jev scores too low", low_scores_detail(low, work, settings)),
+        more(f"Definitions that are too narrow, and {checked}s that overlap", [
+            *narrow_detail(lines, work, "topic" if has_topics else "subject", page, settings), *overlap_detail(pairs, settings),
+            *boundary_questions(work, page, settings)])]
 
-    title = f"Report 4: improvement suggestions ({settings.project})"
     html = [
         back_link(page.get("progress_url")),
-        f"<h1>{title}</h1>",
-        f"<p class='sub'>Based on the mapping of {len(work['orgs']):,} organizations to the {settings.taxonomy_name} "
-        f"({record['method']['taxonomy_file']}), run {record['run']}, checked against the labeller's blind answers for "
-        f"{len(test['orgs']):,} of them: what could be improved, given where the mapping stands now.</p>",
-        unfinished_notice(work, settings), terms_box(work, test, settings),
-        "<h2>In brief</h2>", bullets([stops_summary, missing_summary, vague_summary, jev_summary]),
-        *stops_html,
-        f"<h2>2. For the taxonomy ({owner})</h2>", *missing_html, *narrow_html, *overlap_html,
-        f"<h2>3. For extraction and for our method ({METHOD_OWNER})</h2>", *vague_html, *jev_html,
-        *suggestions_section(rows, unit, settings),
-        "<h2>How these numbers were made</h2>",
-        f"<p>No new AI calls. Stops come from the export's matches for every text, as the rule made them (before "
-        f"stopped texts are moved down to an entry their organization reached; that move changes no organization's "
-        f"matches). Reasons come from the checker's answers on the full run; the checker reads only {checked}s Jev "
-        f"scored {low:g} to {high:g}, so it can name a missing {checked} only where Jev scored a neighbouring one in "
-        f"that range. {'Topics group' if unit == 'topic' else 'Subjects count'} the extraction's subjects of stopped "
-        f"lines of work{' by their text embeddings' if unit == 'topic' else ' as written'}: read the examples before "
-        f"trusting a count. {settings.deepest_level_plural} are not covered: this report stops at {checked}s.</p>",
+        f"<h1>{settings.project}: what could be improved in the taxonomy and the mapping</h1>", f"<p class='sub'>{subtitle}</p>",
+        unfinished_notice(work, settings),
+        improvement_tiles(work, lines["missing"], len(nested), len(better_text), tested, n_test, low, settings),
+        *specific_work_section(table, all_topics, sample, verdicts, lines["missing"], test, settings),
+        top_only_question(work["paths"], settings),
+        *overlap_overview(nested, share_several, settings),
+        *reasons_section(sample, verdicts, n_test, settings),
+        *low_scores_section(low, settings),
+        *cautions(sample, verdicts, tested, len(better_text), has_topics, settings),
+        "<h2>More detail</h2>", *folds,
         "<p class='sub' style='margin-top:28px'>Written by <code>improvement_report.py</code> (vdl-tools) from stored "
         "results; no new AI calls.</p>"]
-    search = ("Improvement suggestions report for mapping organizations to a taxonomy: where the mapping stops short "
-              "of the deepest checked level and why, likely missing entries, definitions too narrow, overlapping "
-              "entries, vague text, and a ranked list of suggestions for the taxonomy owner and the method. Charts "
-              "and tables.")
-    return write_page(html, title, search, out_folder, PAGE_FILE, style=NOTICE_STYLE)
+    search = ("Improvement suggestions report for mapping organizations to a taxonomy: five headline numbers, where specific "
+              "work has no entry, entries that overlap, why work stops short, and entries scored too low, as horizontal "
+              "bars. Detail opens on click.")
+    return write_page(html, f"Report 4: improvement suggestions ({settings.project})", search, out_folder, PAGE_FILE,
+                      style=NOTICE_STYLE + HEADLINE_STYLE + FIVE_TILES_STYLE)

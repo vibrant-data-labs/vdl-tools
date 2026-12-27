@@ -316,7 +316,7 @@ organizations.
 | Report 3, where the mapping stands | Precision and recall with ranges, depth, taxonomy reach, accuracy by Pillar and by kind of text, reasons for mistakes, limits | Which label runs and which earlier checker run to read |
 | Report 3, what the checker adds | All of it | Nothing |
 | Report 3, compared with the dashboard | Measures, charts, and the counts of dropped names | Where the dashboard's mapping is read from, how it was made, its renamed entries, and the notes on Cross-Cutting and the May definitions |
-| Report 4 | Where the mapping stops and why, missing and too-narrow Solutions, overlaps, vague text, ranked suggestions | Questions for the taxonomy's owner, hand-written notes, label colors of the Pillars, what the mapping and its organizations are called |
+| Report 4 | Specific work with no Solution, overlaps, why work stops short, Solutions scored too low, too-narrow definitions, organizations to find better text for | Questions for the taxonomy's owner, hand-written notes, label colors of the Pillars, what the mapping and its organizations are called |
 | Topics for Report 4 | Grouping, naming, quote | The approved cap |
 | Progress page | The eight stages, diagram and cards | `stages.csv`, `decisions.csv`, report addresses, extra links, opening note |
 
@@ -345,7 +345,8 @@ its page of model instructions (VIB-306, phase B); the review of what the report
 | `reports/quality_headline.py` | The top of Report 3: large numbers, accuracy, coverage, main reasons for mistakes | new (6f) |
 | `reports/quality_charts.py` | The charts of Report 3's folded sections | `quality_report.py` |
 | `reports/comparison.py` | Reading a run; the comparisons with the previous run and with an earlier mapping | the dashboard section of `quality_report.py`; the first is new |
-| `reports/improvement_report.py`, `reports/improvement_charts.py` | Report 4 | `improvement_report.py` |
+| `reports/improvement_report.py`, `reports/improvement_charts.py` | Report 4: its numbers and the detail that opens on click | `improvement_report.py` |
+| `reports/improvement_headline.py` | The top of Report 4: large numbers and one row of bars per finding | new (6g) |
 | `reports/stopped_work.py` | Texts that stop above the checked level, for Report 4 and the topics | `improvement_report.py` |
 | `reports/subject_topics.py` | Topics (paid) | `subject_topics.py` |
 | `reports/progress_page.py` | Progress page | `overview_page.py` |
@@ -366,6 +367,7 @@ All parts were built on 2026-12-26 with no paid calls, and compared with One Ear
 | 6d. Topics and Report 4 | Same page from the stored topics, and an identical list of 574 organizations |
 | 6e. Progress page | Same page |
 | 6f. Report 3's simpler layout | Same numbers as the approved mock-up; the page no longer matches the stored one, by design (see below) |
+| 6g. Report 4's simpler layout | Same numbers as the approved mock-up, except one count corrected (see below) |
 
 **Changed on purpose.** Every page starts with a standard first line and says which vdl-tools module wrote it, without the
 run time. Report 1's costs come from `run.json`. Report 4 no longer names the mapping ("first mapping") or its
@@ -422,13 +424,34 @@ of organizations whose Solutions the checker changed, and how each model judged 
 A project that compares with an earlier mapping gives its date and one sentence on the text each mapping read, besides
 what `comparison.compare_with_earlier` already asked for.
 
-### Ideas for simpler reports (for VIB-284; Report 3 is done, the rest isn't decided)
+### Report 4's layout (6g, approved by Eric 2026-12-26)
+
+The top of the page: a title that says what the report is (Eric's choice; Report 3's title states its main finding), five
+large numbers, two sections for the taxonomy's owner (specific work with no Solution; Solutions that overlap), two for
+VDL (why some work matches a Sub-Pillar but no Solution; Solutions that Jev scores too low), and what to know before
+acting. Everything else opens on click.
+
+- **Sub-Pillars are ranked by share, not size.** Each is measured against its own organizations, so a small one gets the
+  same chance as a large one. One with fewer than 100 organizations gets a warning.
+- **It doesn't say a Solution is missing.** In the 28 tested cases of specific work with no Solution, none truly lacked
+  one. More often the mapping missed a Solution that fits, the text was too vague, or a definition was too narrow.
+- **Overlap counts from half.** A pair is listed at the top when at least half of the smaller Solution's texts also match
+  the larger one (10 pairs). The first version used 60% (1 pair).
+- **One count was corrected while building.** The mock-up took the organizations with specific work out of those with no
+  Solution in a Sub-Pillar. About half of them do reach a Solution there with other work, so the pale bars were too
+  short (Ocean Conservation 20%; correct is 32%). The dark bars, their order and the large numbers were right.
+- **One list to find better text for.** It joins the two earlier lists: every stop too vague (955 organizations), or every
+  line of work vague to both models (574). Together 1,277, all without a Solution. Two columns say which rule applies.
+
+**Left out:** the ranked table of all suggestions, since the sections now say who should do what; the counts of core
+work and of area-only text; and the merging of similar topics, with the file that only it used (`topic_vectors.parquet`).
+
+### Ideas for simpler reports (for VIB-284; Reports 3 and 4 are done, the rest isn't decided)
 
 - **Every page:** start with one headline and three or four large numbers, in the same place. Move the word list to
   one shared page.
 - **Report 1:** keep four facts: the share of organizations with website text, the biggest fixes, wrong websites, cost.
   The text-source table repeats its chart.
-- **Report 4:** put the ranked table of suggestions first, since it is the result. Merge the two lists of vague text.
 - **Progress page:** fold the longer decision tables.
 
 ### Confirmed (Eric, 2026-12-26)

@@ -14,8 +14,8 @@ written, the subjects are too varied to add up, so ``make_topics`` groups them:
 It prints a quote. Under $1 it then runs without approval; above that it needs ``run=True`` and an approved cap.
 A run of 16,868 organizations cost about a cent. An update run makes its topics at the end (run_mapping.py).
 
-Writes in the run's folder, under subject_topics/: quote.json, topics.parquet (one row per middle entry and subject),
-topic_vectors.parquet (each topic's mean embedding) and run.json. Report 4 reads them.
+Writes in the run's folder, under subject_topics/: quote.json, topics.parquet (one row per middle entry and subject) and
+run.json. Report 4 reads the first two.
 
 Moved from oneearth/jev/solutions/subject_topics.py.
 """
@@ -195,15 +195,6 @@ def read_names(requests: list[tuple[str, str]], answers: dict[str, dict]) -> dic
     return names
 
 
-def topic_vectors(topics: pd.DataFrame, vectors: dict[str, np.ndarray], settings: MappingSettings) -> pd.DataFrame:
-    """Each topic's mean embedding, scaled to length 1. Report 4 uses them to merge topics that say the same."""
-    middle, rows = settings.levels[1], []
-    for (middle_name, topic), group in topics.dropna(subset=["topic"]).groupby([middle, "topic"]):
-        mean = np.mean([vectors[subject] for subject in group["subject_key"]], axis=0)
-        rows.append({middle: middle_name, "topic": topic, "vector": (mean / np.linalg.norm(mean)).tolist()})
-    return pd.DataFrame(rows, columns=[middle, "topic", "vector"])
-
-
 # ---------------------------------------------------------------------------
 # The step
 # ---------------------------------------------------------------------------
@@ -272,7 +263,6 @@ def make_topics(folder: Path, settings: MappingSettings, cap_usd: float | None =
     if unnamed:
         print(f"  WARNING: {len(unnamed)} groups came back without a name: {unnamed[:10]}")
     topics.to_parquet(out_folder / "topics.parquet", index=False)
-    topic_vectors(topics, vectors, settings).to_parquet(out_folder / "topic_vectors.parquet", index=False)
     (out_folder / "run.json").write_text(json.dumps({
         "run_date": date.today().isoformat(), "embed_model": EMBED_MODEL, "name_model": NAME_MODEL,
         "leiden_resolution": LEIDEN_RESOLUTION, "links_per_subject": LINKS_PER_SUBJECT, "min_group_size": MIN_GROUP_SIZE,

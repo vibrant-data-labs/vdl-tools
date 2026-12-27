@@ -10,6 +10,7 @@ import pytest
 from vdl_tools.shared_tools.taxonomy_mapping.engine.band_checker import listed_entries
 from vdl_tools.shared_tools.taxonomy_mapping.engine.export import build_export, write_export
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports import (
+    improvement_headline,
     improvement_report,
     inputs_report,
     progress_page,
@@ -178,6 +179,33 @@ def test_stops_and_their_reasons(make_run, settings):
 def test_subjects_that_differ_only_in_case_or_plural_count_once():
     assert {stopped_work.subject_key(s) for s in ["River cleanups", "river  cleanup"]} == {"river cleanup"}
     assert stopped_work.subject_key("Native species") == "native species"
+
+
+def test_an_organization_that_reaches_a_solution_with_other_work_is_not_subtracted_from_the_stops(settings):
+    entry = {"Sector": "Land", "Cluster": "Growing"}
+    # "a" has specific work without a Solution but reaches Trees with other work; "b" and "c" stop; "d" reaches Trees
+    paths = pd.DataFrame([{**entry, "uid": uid, "Solution": name} for uid, name in
+                          [("a", None), ("a", "Trees"), ("b", None), ("c", None), ("d", "Trees")]])
+    stops = pd.DataFrame([{**entry, "uid": uid} for uid in ["b", "c"]])
+    missing = pd.DataFrame([{**entry, "uid": uid} for uid in ["a", "b", "b"]])
+    row = improvement_headline.specific_work_table({"paths": paths, "stops": stops}, missing, settings).iloc[0]
+    assert (row["orgs"], row["specific"], row["other"]) == (4, 2, 1)
+    assert (row["specific_share"], row["other_share"]) == (50, 25)
+
+
+def test_the_estimate_counts_organizations_not_stops(settings):
+    # one of four test organizations has two stops under a wrong entry; another has one stop with vague text
+    sample = pd.DataFrame({"uid": ["a", "a", "b"]})
+    test = {"orgs": ["a", "b", "c", "d"], "draws": np.array([[0, 1, 2, 3], [2, 2, 3, 3]])}
+    tested = improvement_headline.tested_stops(sample, pd.Series(["wrong", "wrong", "partly_general"]), test, 1000)
+    assert (tested["n"], tested["n_wrong_orgs"], tested["wrong_orgs_share"]) == (3, 1, 25)
+    assert tested["estimate"] == 200 and round(tested["wrong_share"]) == 67
+
+
+def test_report_4_without_any_stopped_work(make_run, settings, tmp_path):
+    folder = make_run("first", {"a": "trees", "b": "solar", "c": "solar"})
+    text = improvement_report.build_report(folder, tmp_path / "pages", settings, {}).read_text()
+    assert "None of the 3 test organizations has such work" in text and "nan" not in text.lower().split("<script>")[0]
 
 
 def test_topics_make_no_paid_call_without_approval(make_run, settings, monkeypatch):
