@@ -562,9 +562,8 @@ If a check in 7e fails, the files come back from git. The comparisons themselves
 
 - **A real update with new organizations.** It would be the first paid run through the engine, with its own approval.
 - **The other `jev/` folders** (`orgs`, `activities`, `nature`) and `activity_extraction/`. They are separate code.
-- **A backup of the run folder** (255 MB). The decision log mentions only the dashboard files being copied to S3. The
-  scores, labels and checker answers are in a folder git ignores, on one computer, and the next update run starts from
-  them. Worth doing separately.
+- **A backup of the run folder.** Done separately on 2026-12-26: a full copy is at
+  `s3://shared-data-new/oneearth/solutions_jev/activity_extraction_v2/`. The engine doesn't back up later runs.
 
 ## Decisions (Eric, 2026-12-26)
 
