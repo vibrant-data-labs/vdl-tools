@@ -210,9 +210,9 @@ folder and the published files on S3 are unchanged.
 **What Drawdown keeps for itself:** `jev/dashboard_files.py` turns the engine's export into the four files both dashboards read:
 a column called `Activity`, three more Solution columns, and the full organization table.
 
-**The old scripts (still to delete).** `drawdown/jev/` has 65 older Python scripts (24,947 lines). The engine replaces 9 of them.
-The tuning scripts import 4 of those 9 and a chain of older ones, so they can't simply stay when the 9 go. Everything is on
-Drawdown's main branch at commit `a03b7ad`.
+**The old scripts are deleted.** `drawdown/jev/` had 65 (24,947 lines). The engine replaces 9 of them. The tuning scripts
+imported 4 of those 9 and a chain of older ones, so they couldn't stay when the 9 went. Everything is in Drawdown's history at
+commit `a03b7ad`. The export, dashboard files, reports and update run were checked again after the deletion.
 
 **Decisions (Eric, 2026-12-26):**
 

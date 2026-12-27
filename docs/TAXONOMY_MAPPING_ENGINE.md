@@ -158,14 +158,14 @@ Notes on the diagram:
 | Tune | Samples, labellers, rule search | `core_labeller.py`, `sub_term_labeller.py` / `activity_labeller.py`, `rule_search.py` | VIB-293 |
 | Tune | Taxonomy review | `taxonomy_review_inputs.py`, `_findings.py`, `_report.py` | VIB-203 |
 | Tune | Carry forward earlier labels | none yet (method Part C, untested) | VIB-302 |
-| Tune | Children in a parent's question, as a setting | engine setting `children_in_question`; Drawdown's test is `activity_examples_test.py` | VIB-305 |
+| Tune | Children in a parent's question, as a setting | engine setting `children_in_question`; Drawdown's test is `activity_examples_test.py`, in its git history | VIB-305 |
 | Assess | Reports 1, 3 and 4, progress page, page style | engine: `reports/` | VIB-294 |
 | Tune | Reports 0 and 2 | `taxonomy_review_report.py`, `tuning_report.py` | VIB-307 |
-| Assess | Standard comparison and dashboard check | engine: `reports/comparison.py`. The dashboard check is still `drawdown/jev/dashboard_snapshot.py` | VIB-286 |
+| Assess | Standard comparison and dashboard check | engine: `reports/comparison.py`. The script that copied the dashboard's mapping is Drawdown's `dashboard_snapshot.py`, in its git history at `a03b7ad` | VIB-286 |
 
 "Engine" is `vdl_tools/shared_tools/taxonomy_mapping/engine/`. The Tune scripts are One Earth's
-(`oneearth/jev/solutions/`). Drawdown still runs its own copies of every step, in `drawdown/jev/`. One Earth's old Map and
-Assess scripts are in its git history at commit `4b80edc`. The tests that chose the checker's band were in one of them
+(`oneearth/jev/solutions/`). One Earth's old Map and Assess scripts are in its git history at commit `4b80edc`, and all of
+Drawdown's old scripts are in its history at `a03b7ad`. The tests that chose the checker's band were in one of them
 (`band_checker.py`), so phase C (VIB-293) has to take those from that commit.
 
 ## Build phases (Linear project P-VIB-14, regrouped 2026-12-21)
@@ -220,7 +220,7 @@ run, with no paid calls. The results are in the
 | 3. The export, plus a short script that writes the four files Drawdown's dashboard and Climate Landscape read | VIB-306 | Same paths, funding shares and columns as the published files | built |
 | 4. Reports 1, 3 and 4 and the progress page, in the engine's layout | VIB-306, VIB-284 | Same numbers as Drawdown's own reports; pages looked at with Eric | built |
 | 5. Two short scripts: one for an update run, one for the reports | VIB-306 | An update with no new organizations changes nothing | built |
-| 6. The old scripts are deleted; README, decision log and mapping skill updated | VIB-306 | Steps 3 to 5 run again after the deletion | to do |
+| 6. The old scripts are deleted; README, decision log and mapping skill updated | VIB-306 | Steps 3 to 5 run again after the deletion | built |
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy
 is phase C with nothing to carry forward.
