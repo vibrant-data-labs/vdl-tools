@@ -195,7 +195,7 @@ def compare_with_earlier(test: dict, run: dict, earlier: dict, settings: Mapping
         run: From load_run.
         earlier: What the project says about the earlier mapping:
             "short": what a sentence calls it, e.g. "the dashboard"; "date": when it was made, e.g. "2026-10-24";
-            "matches": DataFrame with uid, level and name, in this taxonomy's words, the deepest level included;
+            "matches": DataFrame with uid, level and name, in this taxonomy's words (all four levels, if it has them);
             "text_note": which text each mapping read, one sentence;
             "about": how each mapping was made; "renamed": which names were changed to match;
             "dropped_note": why its other names have no entry here; "wording_note": what the labels favor.
@@ -288,7 +288,10 @@ def differences(test: dict, run: dict, earlier: dict, versions: dict[str, np.nda
         f"<b>How many {checked}s each gives an organization:</b> {per_organization(versions[OLD]):.2f} on {short}, "
         f"{per_organization(versions[NEW]):.2f} in the new mapping, {per_organization(test['labelled']):.2f} by the "
         "labeller (test organizations with at least one).",
-        f"<b>Below the {checked}s:</b> {100 * old_deep / len(uids):.1f}% of all organizations reach a {deepest} on "
-        f"{short}, {100 * new_deep / len(uids):.1f}% in the new mapping.",
-        earlier["wording_note"]]
+    ]
+    # an earlier mapping may not have the deepest level at all
+    if old_deep:
+        notes.append(f"<b>Below the {checked}s:</b> {100 * old_deep / len(uids):.1f}% of all organizations reach a "
+                     f"{deepest} on {short}, {100 * new_deep / len(uids):.1f}% in the new mapping.")
+    notes.append(earlier["wording_note"])
     return notes, description_recall

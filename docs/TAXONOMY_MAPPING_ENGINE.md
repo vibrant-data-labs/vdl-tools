@@ -209,6 +209,19 @@ and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#wha
 | 7e. Everything rebuilt from oneearth and compared; then the copies are deleted | VIB-297 | built |
 | 7f. README, decision log and progress page updated | VIB-297 | built |
 
+**The steps of phase B (approved by Eric, 2026-12-26).** Each one is checked against Drawdown's stored 14 December
+run, with no paid calls. The results are in the
+[design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#for-phase-b-drawdown).
+
+| Step | Issue | Checked by | Status |
+| -- | -- | -- | -- |
+| 1. Drawdown's settings and checker instructions, in the engine's form | VIB-306 | Same entries, questions and checker requests | built |
+| 2. The 14 December run gets an engine run folder: its tables, run record, costs, labels, and a fixed copy of the dashboard's mapping in today's names | VIB-306, VIB-286 | The engine accepts the stored questions and checker pairs | built |
+| 3. The export, plus a short script that writes the four files Drawdown's dashboard and Climate Landscape read | VIB-306 | Same paths, funding shares and columns as the published files | built |
+| 4. Reports 1, 3 and 4 and the progress page, in the engine's layout | VIB-306, VIB-284 | Same numbers as Drawdown's own reports; pages looked at with Eric | built |
+| 5. Two short scripts: one for an update run, one for the reports | VIB-306 | An update with no new organizations changes nothing | built |
+| 6. The old scripts are deleted; README, decision log and mapping skill updated | VIB-306 | Steps 3 to 5 run again after the deletion | to do |
+
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy
 is phase C with nothing to carry forward.
 
