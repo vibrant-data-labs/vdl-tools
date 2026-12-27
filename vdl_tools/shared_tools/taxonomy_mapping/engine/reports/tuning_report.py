@@ -10,11 +10,13 @@ The numbers come from the run's saved tables. The project types only the words: 
 and notes (``choices`` in ``build_report``). No paid calls.
 """
 
+import math
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import pick
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import axis_start, pick
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     BLUE,
     DARK_INK,
@@ -43,11 +45,13 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.tuning_charts import
     TUNING_STYLE,
     before_after,
     best_rules,
+    mini_axis,
     paired_bars,
     range_rows,
     room_chart,
     scatter,
     share,
+    tradeoff_rows,
     zone_bar,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.rule_search import (
@@ -64,6 +68,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.tuning_measures import (
     FREE_CUTOFF,
     JEV_ALONE,
     METHOD,
+    NARROWEST,
     NO_MINOR,
     SAMPLE_TABLE,
     WITH_CHECK,
@@ -206,21 +211,31 @@ def choices_table(tuning: dict, choices: dict, settings: MappingSettings) -> lis
     low, high, now, start = sample["low"], sample["high"], bands.loc[sample["low"]], bands.iloc[0]
     rates, lines, deepest = tuning["method_rates"], tuning["lines_rates"], settings.deepest_level_plural
 
-    def bars(table, before, after, level=checked):
-        return [before_after(value(table, before, level, m), value(table, after, level, m)) for m in ("precision", "recall")]
-
     # a check on another level: the numbers of its last trial or test
     results = choices["levels"].get("results", [])
-    level_row = ["Check another level too?", f"Only {checked}s", "Another level gets its own check", "", "", ""]
-    measured_note = f"All are measured on {checked}s, on the {sample['n_orgs']} organizations used for tuning."
+    # every bar starts at the 10 below the lowest range in the table, so the differences show
+    compared = [table[table["level"] == checked] for table in (rates, tuning["bands_rates"], lines)]
     if results:
         last = results[-1]["table"]
+        trial = tuning[f"{last}_rates"]
+        compared.append(trial[trial["level"] == tuning[f"{last}_facts"].iloc[0]["level"]])
+    axis = axis_start(pd.concat(compared))
+
+    def bars(table, before, after, level=checked):
+        return [before_after(*[pick(table, version=version, level=level, measure=m) for version in (before, after)], axis)
+                for m in ("precision", "recall")]
+
+    level_row = ["Check another level too?", f"Only {checked}s", "The LLM checks another level too", "", "", ""]
+    measured_note = f"All are measured on {checked}s, on the {sample['n_orgs']} organizations used for tuning."
+    if results:
         facts = tuning[f"{last}_facts"].iloc[0]
         cost = f"${now['usd']:,.0f} &rarr; ${now['usd'] + facts['full_run_usd']:,.0f}" if "full_run_usd" in facts else ""
-        level_row = [f"Check {facts['level']}s too?", f"Only {checked}s", f"{facts['level']}s get their own check",
+        level_row = [f"Check {facts['level']}s too?", f"Only {checked}s", f"The LLM checks {facts['level']}s too",
                      *bars(tuning[f"{last}_rates"], METHOD, WITH_CHECK, facts["level"]), cost]
         measured_note = (f"Choice 3 is measured on {facts['level']}s, on {facts['n_orgs']} organizations. The others are "
                          f"measured on {checked}s, on the {sample['n_orgs']} organizations used for tuning.")
+    measured_note += (f" Choice 2 is compared with the highest start we tried, not with an earlier run. Section 2 shows every "
+                      "step in between.")
     ask_everywhere = (f"Under every {checked} Jev scores {settings.deep_pass_from:g} or more"
                       if settings.deep_pass_from is not None else f"Under every {checked} above a low Jev score")
     ask_matched = f"Under matched {checked}s only"
@@ -228,8 +243,8 @@ def choices_table(tuning: dict, choices: dict, settings: MappingSettings) -> lis
     rows = {
         "checker": [f"Check {checked}s with an LLM?", "Jev alone", f"Checker on the unsure {checked}s",
                     *bars(rates, JEV_ALONE, METHOD), f"$0 &rarr; ${now['usd']:,.0f}"],
-        "band": [f"Which {checked} scores should it read?", f"{start['floor']:g} to {high:g}", f"{low:g} to {high:g}",
-                 *[before_after(start[m], now[m]) for m in ("precision", "recall")], f"${start['usd']:,.0f} &rarr; ${now['usd']:,.0f}"],
+        "band": [f"Which {checked} scores should it read?", f"{start['floor']:g} to {high:g}, the highest start tried", f"{low:g} to {high:g}",
+                 *bars(tuning["bands_rates"], NARROWEST, METHOD), f"${start['usd']:,.0f} &rarr; ${now['usd']:,.0f}"],
         "levels": level_row,
         "core lines": ["Which lines of work count?", "All of them", "Core lines first, others only if core lines match nothing",
                        *bars(lines, METHOD, CORE_FIRST), ""],
@@ -239,7 +254,7 @@ def choices_table(tuning: dict, choices: dict, settings: MappingSettings) -> lis
            for name, choice in choices.items() if name not in STANDARD_CHOICES}}
     headings = ["Choice", "Without the change", "With the change", "Precision", "Recall", "Total checker cost, full run",
                 "Where it stands"]
-    html = "".join(f"<th>{heading}</th>" for heading in headings)
+    html = "".join(f"<th>{heading}{mini_axis(axis) if heading in ('Precision', 'Recall') else ''}</th>" for heading in headings)
     html = f"<table class='t wide'><thead><tr>{html}</tr></thead><tbody>"
     for number, (name, row) in enumerate(rows.items(), start=1):
         cells = [f"{number}. {row[0]}", *row[1:], status_html(choices[name])]
@@ -247,13 +262,22 @@ def choices_table(tuning: dict, choices: dict, settings: MappingSettings) -> lis
         html += "<tr>" + "".join(f"<td data-h='{heading}'{' class=bars' if heading in ('Precision', 'Recall') else ''}>{cell}</td>"
                                  for heading, cell in zip(headings, cells)) + "</tr>"
     return ["<h2>Every choice at a glance</h2>",
-            key([("Without the change", PALE, ""), ("With the change", CHANGED_COLOR, "")]),
+            key([("Without the change", PALE, ""), ("With the change", CHANGED_COLOR, ""),
+                 ("Line at the end of a bar: 95% range", "", ""), (f"Bars start at {axis:.0f}%, not 0", "", "")]),
             f"<div style='overflow-x:auto'>{html}</tbody></table></div>", f"<p>{measured_note}</p>"]
 
 
 # ---------------------------------------------------------------------------
 # Choice 1: a checker, or Jev alone
 # ---------------------------------------------------------------------------
+
+def bar_zone(now: dict, right: float) -> list[tuple]:
+    """The corners (recall, precision) of the area that meets our bar against ``now``, up to a recall of ``right``."""
+    r, p = now["recall"], now["precision"]
+    both = BAR_BOTH - BAR_GAIN                          # with one up BAR_GAIN, how much the other needs for BAR_BOTH together
+    return [(r - BAR_LOSS, 100), (r - BAR_LOSS, p + BAR_GAIN), (r + both, p + BAR_GAIN), (r + BAR_GAIN, p + both),
+            (r + BAR_GAIN, p - BAR_LOSS), (right, p - BAR_LOSS), (right, 100)]
+
 
 def checker_section(tuning: dict, status: str, choice: dict, settings: MappingSettings) -> list[str]:
     """Every option by precision and recall, and what the checker does to the levels above."""
@@ -268,10 +292,18 @@ def checker_section(tuning: dict, status: str, choice: dict, settings: MappingSe
     named_dots = [
         (core["recall"], core["precision"], 14, OTHER_COLOR, f"{status} method, core lines of work first: "
          f"{core['precision']:.0f}% right, {core['recall']:.0f}% found", "<a class='wideonly'>Checker, </a>core lines first"),
-        (jev["recall"], jev["precision"], 14, PLAIN_COLOR, f"Jev alone, simple rule: {jev['precision']:.0f}% right, "
+        (jev["recall"], jev["precision"], 16, "#1d2330", f"Jev alone, simple rule: {jev['precision']:.0f}% right, "
          f"{jev['recall']:.0f}% found", "Jev alone, simple rule", "ring"),
-        (now["recall"], now["precision"], 20, DARK_BLUE, f"{status}: {now['precision']:.0f}% right, {now['recall']:.0f}% found",
-         status, "above")]
+        (now["recall"], now["precision"], 20, DARK_BLUE, f"{status}, checker reads Jev scores {now['floor']:g} to {now['top']:g}: "
+         f"{now['precision']:.0f}% right, {now['recall']:.0f}% found", status, "above")]
+
+    # rules without the checker that reach the bar at the checked level, on the organizations they were picked on
+    up, found = rules[f"{checked} precision"] - jev["precision"], rules[f"{checked} recall"] - jev["recall"]
+    n_reach = int((((up >= BAR_GAIN) & (found >= -BAR_LOSS)) | ((found >= BAR_GAIN) & (up >= -BAR_LOSS))
+                   | ((up > 0) & (found > 0) & (up + found >= BAR_BOTH))).sum())
+    n_held = int(tuning["rules_held_out"]["meets_bar"].sum())
+    reach_words = (f" {n_reach:,} rules without the checker reach it here, on the organizations they were picked on. On other "
+                   f"organizations, and counting the other levels, {n_held if n_held else 'none'} did." if n_reach else "")
 
     # the levels above the checked one: only a change larger than chance is called one
     above = settings.levels[:-1]
@@ -285,12 +317,13 @@ def checker_section(tuning: dict, status: str, choice: dict, settings: MappingSe
     return [
         f"<h2>1. Check {checked}s with an LLM: {'some rules' if as_good else 'no rule'} without it "
         f"{'do' if as_good else 'does'} as well</h2>",
-        "<p>Up and to the right is better.</p>",
-        key([(f"With the checker, reading from {bands['floor'].max():g} (left) down to {bands['floor'].min():g} (right)",
+        "<p>Up and to the right is better. The green area is our bar: how far a change has to beat Jev alone."
+        f"{reach_words}</p>",
+        key([(f"With the checker (it reads Jev scores from the number shown up to {bands['top'].iloc[0]:g})",
               BLUE, "round"),
              (f"{status} method, but core lines of work first", OTHER_COLOR, "round"),
              (f"The best of {len(rules):,} rules without it", "#999", "")]),
-        scatter(best, bands, named_dots),
+        scatter(best, bands, named_dots, zone=bar_zone(jev, 100)),
         f"<p><b>Orange against {status}:</b> same checker, same band. {status} counts all of an organization's lines of work. "
         "Orange counts the core ones, and the others only if the core ones match nothing. Its matches are right "
         f"{core['precision']:.0f}% of the time against {now['precision']:.0f}%, and it finds {core['recall']:.0f}% against "
@@ -322,22 +355,41 @@ def rules_detail(tuning: dict, status: str, settings: MappingSettings) -> str:
 # ---------------------------------------------------------------------------
 
 def band_section(tuning: dict, status: str, choice: dict, settings: MappingSettings) -> list[str]:
-    """What each floor finds and costs."""
-    checked, bands, low = settings.checked_level, at_top(tuning, settings), tuning[SAMPLE_TABLE].iloc[0]["low"]
+    """What each lowest score finds and costs, and then each score to accept from."""
+    checked, bands, sample = settings.checked_level, at_top(tuning, settings), tuning[SAMPLE_TABLE].iloc[0]
+    low, high = sample["low"], sample["high"]
     now, lowest = bands.loc[low], bands.iloc[-1]
     heading = f"2. Which {checked} scores it reads"
     if lowest["floor"] < low and lowest["recall"] - now["recall"] < LITTLE:
         heading += f": below {low:g} costs more and finds little"
-    rows = []
-    for floor, r in bands.iterrows():
-        chosen = floor == low
-        cost = [(100 * r["usd"] / bands["usd"].max(), f"${r['usd']:,.0f}", "")]
-        rows.append((f"{floor:g}<small>{status.lower()}</small>" if chosen else f"{floor:g}", chosen, share(r["recall"]), cost))
+    rows = [(f"{floor:g}", status.lower() if floor == low else "", r["recall"], r["precision"], r["usd"])
+            for floor, r in bands.iterrows()]
+    # the other end: every score to accept from, with the lowest score fixed. A top above 1 means everything is read.
+    tops = tuning["bands"].rename(columns={f"{checked} {m}": m for m in ("precision", "recall")})
+    tops = tops[tops["floor"] == low].sort_values("top").set_index("top", drop=False)
+    top_rows = [(f"{top:g}" if top <= 1 else "never", status.lower() if top == high else "", r["recall"], r["precision"], r["usd"])
+                for top, r in tops.iterrows()]
+    earlier, never = tops[tops["top"] < high].iloc[-1], tops.iloc[-1]
+    # both charts share their scales. The axis starts at the 10 below the lowest share, with 10 more so its number fits
+    both = pd.concat([bands, tops])
+    start, most = max(math.floor(both[["precision", "recall"]].min().min() / 10) * 10 - 10, 0), both["usd"].max()
+    first = bands.iloc[0]
     return [f"<h2>{heading}</h2>",
             f"<p>This section is only about {checked}s, the one level the checker reads. The share of {checked} matches that "
-            f"are right goes from {bands.iloc[0]['precision']:.0f}% when it reads from {bands.iloc[0]['floor']:g}, to "
-            f"{now['precision']:.0f}% from {low:g} and {lowest['precision']:.0f}% from {lowest['floor']:g}.</p>",
-            paired_bars("Reads from", f"Right {checked} matches found", "Checker cost, all organizations", rows),
+            f"are right goes from {first['precision']:.1f}% when it reads from {first['floor']:g}, to {now['precision']:.1f}% "
+            f"from {low:g} and {lowest['precision']:.1f}% from {lowest['floor']:g}. The share of right matches found goes from "
+            f"{first['recall']:.1f}% to {now['recall']:.1f}% and {lowest['recall']:.1f}%. Both are on one scale, from {start}% to "
+            "100%. The cost bars start at 0.</p>",
+            key([(f"Right {checked} matches found", OTHER_COLOR, "round"),
+                 (f"{checked} matches made that are right", BLUE, "round")]),
+            f"<h3>Where it starts reading, up to {high:g}</h3>",
+            tradeoff_rows("Reads from", "Checker cost, all organizations", rows, start, most),
+            f"<h3>Where it stops reading and accepts, from {low:g}</h3>",
+            "<p>Our rule takes the one that finds the most right matches without clearly losing precision: "
+            f"{tuning['bands_suggested'].iloc[0]['top']:g}. Accepting from {earlier['top']:g} gives {earlier['precision']:.1f}% right and {earlier['recall']:.1f}% found, against "
+            f"{now['precision']:.1f}% and {now['recall']:.1f}% from {high:g}. Never accepting unread: {never['precision']:.1f}% and "
+            f"{never['recall']:.1f}%, for ${never['usd'] - now['usd']:,.0f} more.</p>",
+            tradeoff_rows("Accepts from", "Checker cost, all organizations", top_rows, start, most),
             *where_it_stands(choice)]
 
 
@@ -358,15 +410,14 @@ def band_detail(tuning: dict, settings: MappingSettings) -> str:
         each = "" if pd.isna(r.usd_per_right) else f", ${r.usd_per_right:.2f} each"
         step_rows.append((f"{r.from_floor:g} to {r.floor:g}", r.floor == low, added,
                           [(100 * r.share_found, f"{100 * r.share_found:.0f}%{each}", "")]))
-    top_rows = [(f"{r['top']:g}" if r["top"] <= 1 else "never", r["top"] == high, share(r[precision]), share(r[recall]))
-                for _, r in bands[bands["floor"] == low].iterrows()]
     return more("Choice 2: how the range was chosen", [
         "<p>The top is the one that finds the most, among those whose share of right matches is not clearly below the best. "
         f"The bottom is the highest one that finds {100 * SHARE_FOUND:.0f}% of the extra right matches: those found when reading "
         f"from {lowest:g} and missed when reading from {highest:g}. On all {sample['n_orgs']} organizations this gives "
         f"{rule_pick['floor']:g} to {rule_pick['top']:g}." + (f" The range in use is {low:g} to {high:g}." if differs else "") + "</p>",
         f"<p>We also chose the range on {len(picks)} random halves of the organizations and measured each on the other half. "
-        f"{(picks['floor'] == low).sum()} of the {len(picks)} picked {low:g} as the bottom. On average {picks[precision].mean():.1f}% "
+        f"{(picks['floor'] == low).sum()} of the {len(picks)} picked {low:g} as the bottom. For the top, "
+        f"{' and '.join(f'{n} picked {top:g}' for top, n in picks['top'].value_counts().sort_index().items())}. On average {picks[precision].mean():.1f}% "
         f"of matches were right and {picks[recall].mean():.1f}% were found. Against Jev alone this "
         f"{'meets' if rule_pick['meets_bar'] else 'does not meet'} our bar.</p>",
         "<h3>What each step down adds</h3>",
@@ -374,8 +425,7 @@ def band_detail(tuning: dict, settings: MappingSettings) -> str:
         paired_bars("Step", "Matches each step adds", "Share of the extra right matches found so far, and what each new one cost",
                     step_rows),
         f"<p>The last two steps rest on only {steps['extra_right'].iloc[-2]} and {steps['extra_right'].iloc[-1]} right matches, so "
-        "their costs are rough.</p>",
-        f"<h3>Where it stops reading and accepts, reading from {low:g}</h3>", paired_bars("Accepts from", RIGHT, FOUND, top_rows)])
+        "their costs are rough.</p>"])
 
 
 # ---------------------------------------------------------------------------
@@ -384,72 +434,123 @@ def band_detail(tuning: dict, settings: MappingSettings) -> str:
 
 def could_change(levels: pd.DataFrame, settings: MappingSettings) -> str:
     """What a check could change at each level that has none, in words."""
-    sentences = []
+    parts = []
     for r in levels[levels["level"] != settings.checked_level].iloc[::-1].itertuples():
         recall, precision = (100 * CHECK_GETS * n / of for n, of in ((r.missed_in_band, r.right), (r.wrong_in_band, r.matched)))
-        sentences.append(f"<b>{r.level}s:</b> a check could change {r.missed_in_band} missed matches and {r.wrong_in_band} wrong ones. "
-                         f"A third is {points(recall)} of recall and {precision:.0f} of precision.")
-    return "<p>A real check gets about a third of what a perfect one could. " + " ".join(sentences) + "</p>"
+        parts.append(f"<b>{r.level}s:</b> {points(recall)} of recall and {precision:.0f} of precision.")
+    return f"<p>A real check fixes about a third of the orange. {' '.join(parts)}</p>"
 
 
 def result_words(rates: pd.DataFrame, facts: pd.Series) -> str:
     """One trial or test of a check, in words."""
-    level, moves = facts["level"], {}
+    moves = []
     for measure in ("precision", "recall"):
-        row = pick(rates, version=WITH_CHECK, level=level, measure=measure)
-        moves[measure] = f"{measure} {row['change']:+.1f} points (95% range {row['change_lo']:+.1f} to {row['change_hi']:+.1f})"
-    cheaper = "and also meets it" if facts["free_meets_bar"] else "but does not meet it"
-    return (f"On {facts['n_orgs']} organizations (${facts['usd']:,.2f}), wrong {level} matches go from {facts['wrong_now']} to "
-            f"{facts['wrong_with']}: {moves['precision']}, {moves['recall']}. This "
-            f"{'meets' if facts['check_meets_bar'] else 'does not meet'} our bar. Raising Jev's cutoff instead is free, {cheaper}.")
+        row = pick(rates, version=WITH_CHECK, level=facts["level"], measure=measure)
+        moves.append(f"{measure} {row['change']:+.1f} ({row['change_lo']:+.1f} to {row['change_hi']:+.1f})")
+    return f"<b>{'Meets' if facts['check_meets_bar'] else 'Does not meet'} our bar.</b> Against today: {', '.join(moves)}."
+
+
+def result_charts(tuning: dict, results: list[dict], settings: MappingSettings) -> list[str]:
+    """Each trial and test of a check against today's method and every free cutoff, side by side on the same axes."""
+    level, checked = tuning[f"{results[0]['table']}_facts"].iloc[0]["level"], settings.checked_level
+    # the axes hold every option of every chart
+    everything = pd.concat([tuning[f"{result['table']}_curve"] for result in results] + [pd.DataFrame(
+        [{m: value(tuning[f"{result['table']}_rates"], JEV_ALONE, level, m) for m in ("precision", "recall")} for result in results])])
+    left, bottom = (5 * (everything[m].min() // 5) for m in ("recall", "precision"))
+    limits = (int(left), min(100, 5 * math.ceil(everything["recall"].max() / 5)), int(bottom))
+    charts = ""
+    for result in results:
+        curve, rates, facts = (tuning[f"{result['table']}_{part}"] for part in ("curve", "rates", "facts"))
+        facts = facts.iloc[0]
+        free, check = curve[curve["option"] == FREE_CUTOFF].sort_values("recall"), curve[curve["option"] == WITH_CHECK]
+        dots = []
+        for version, name, size, color, style in ((JEV_ALONE, "No checks", 14, PLAIN_COLOR, "ring"),
+                                                  (METHOD, f"Today: {checked} check only", 16, "#1d2330", "ring below today"),
+                                                  (WITH_CHECK, f"{level} check too", 16, DARK_BLUE, "above")):
+            precision, recall = (value(rates, version, level, m) for m in ("precision", "recall"))
+            reads = f", Jev scores {facts['low']:g} to {facts['high']:g}" if version == WITH_CHECK else ""
+            dots.append((recall, precision, size, color, f"{name}{reads}: {precision:.0f}% right, {recall:.0f}% found", name, style))
+        now = {m: value(rates, METHOD, level, m) for m in ("precision", "recall")}
+        charts += (f"<div><h3>{result['heading']}: {facts['n_orgs']} organizations</h3>"
+                   f"{scatter(free, check.rename(columns={'start': 'floor'}).assign(top=facts['high']), dots, limits, bar_zone(now, limits[1]))}<p>{result_words(rates, facts)}</p></div>")
+
+    free_meets = any(tuning[f"{result['table']}_facts"].iloc[0]["free_meets_bar"] for result in results)
+    return ["<h3>What we found</h3>",
+            f"<p>Today the LLM checks {checked}s only. We tried having it decide on the unsure {level}s too. The green area is our bar: "
+            "how far a change has to beat today's dot.</p>",
+            key([("Free instead: one Jev cutoff (numbers: the cutoff)", "#999", "round"),
+                 (f"{level} check (it reads Jev scores from the number shown up to {facts['high']:g})", BLUE, "round")]),
+            f"<div class='two'>{charts}</div>",
+            f"<p>Changes are in points, with the 95% range in brackets. {'A' if free_meets else 'No'} free cutoff we tried meets our bar. {BAR_WORDS}</p>"]
 
 
 def levels_section(tuning: dict, choice: dict, settings: MappingSettings) -> list[str]:
-    """Why a check on another level was looked at, each trial and test, and the decision."""
+    """Why a check on another level was looked at, what its trials and tests found, and the decision."""
     results = choice.get("results", [])
     names = [f"{tuning[r['table'] + '_facts'].iloc[0]['level']}s" for r in results[:1]]
     heading = f"3. Check {names[0] if names else 'another level'} too"
     if choice.get("in_short"):
         heading += f": {choice['in_short']}"
-    html = [f"<h2>{heading}</h2>", f"<h3>{'Why we looked' if results else 'What a check could still change'}</h3>",
-            could_change(tuning["levels"], settings), room_chart(tuning["levels"])]
-    if results:
-        html.append(f"<p>{BAR_WORDS}</p>")
-        # one scale for every trial and test, starting at the 10 below the lowest range
-        level = tuning[f"{results[0]['table']}_facts"].iloc[0]["level"]
-        rates = pd.concat([tuning[f"{result['table']}_rates"] for result in results])
-        lowest = rates.loc[rates["level"] == level, "lo"].min()
-        start = min(10 * (lowest // 10), 90)
-        html.append("<p class='key'>Dots: the result. Bars: its 95% range. \"Higher\" and \"lower\" compare with the first row, on "
-                    f"the same organizations, so two bars can overlap and still differ. The scale starts at {start:.0f}%.</p>")
+    return [f"<h2>{heading}</h2>", f"<h3>{'Why we looked' if results else 'What a check could still change'}</h3>",
+            could_change(tuning["levels"], settings), room_chart(tuning["levels"]),
+            *(result_charts(tuning, results, settings) if results else []), *where_it_stands(choice)]
+
+
+def result_rows(tuning: dict, results: list[dict], settings: MappingSettings) -> list[str]:
+    """Each trial and test with its 95% ranges, next to one free cutoff."""
+    # one scale for every trial and test, starting at the 10 below the lowest range
+    level = tuning[f"{results[0]['table']}_facts"].iloc[0]["level"]
+    rates = pd.concat([tuning[f"{result['table']}_rates"] for result in results])
+    start = min(10 * (rates.loc[rates["level"] == level, "lo"].min() // 10), 90)
+    html = ["<p class='key'>Dots: the result. Bars: its 95% range. \"Higher\" and \"lower\" compare with the first row, on "
+            f"the same organizations, so two bars can overlap and still differ. The scale starts at {start:.0f}%.</p>"]
     for result in results:
         rates, facts = tuning[f"{result['table']}_rates"], tuning[f"{result['table']}_facts"].iloc[0]
 
         def side(version, measure):
             """One dot: its value, its range, and whether it moved against the method without the check."""
-            row = pick(rates, version=version, level=facts["level"], measure=measure)
+            row = pick(rates, version=version, level=level, measure=measure)
             return row["value"], row["lo"], row["hi"], "" if version == METHOD else verdict(row)
         rows = [(name, version == WITH_CHECK, side(version, "precision"), side(version, "recall"))
-                for version, name in ((METHOD, f"No {facts['level']} check: Jev's scores, plus parents of matched {settings.checked_level}s"),
+                for version, name in ((METHOD, f"{settings.checked_level} check only"),
                                       (FREE_CUTOFF, f"Free: only accept Jev scores of {facts['free_cutoff']:g} or more"),
-                                      (WITH_CHECK, f"With their own check, {facts['low']:g} to {facts['high']:g}"))]
-        html += [f"<h3>{result['heading']}</h3>", f"<p>{result_words(rates, facts)} {result.get('note', '')}</p>",
-                 range_rows(f"{facts['level']}s", f"{RIGHT} (precision)", f"{FOUND} (recall)", rows, start)]
-    return html + where_it_stands(choice)
-
-
-def levels_detail(tuning: dict, choice: dict) -> str:
-    """The rule for trying a check on a level, and the counts of each trial."""
-    html = ["<p><b>Suggested rule:</b> try a check on a level when a third of what it could fix, in precision or recall, is "
-            f"{BAR_GAIN} points or more. Adopt it only if a trial meets our bar and beats a free change of cutoff, and a test on "
-            "other organizations also meets the bar.</p>"]
-    for result in choice.get("results", []):
-        facts = tuning[f"{result['table']}_facts"].iloc[0]
+                                      (WITH_CHECK, f"{level} check too, {facts['low']:g} to {facts['high']:g}"))]
         cost = f" On all organizations it would cost about ${facts['full_run_usd']:,.0f}." if "full_run_usd" in facts else ""
-        html.append(f"<p><b>{result['heading']}:</b> {facts['calls']:,} calls, ${facts['usd']:,.2f}. The check removed "
-                    f"{facts['removed']} {facts['level']} matches, {facts['removed_right']} of them right, and added {facts['added']}, "
-                    f"{facts['added_right']} of them right.{cost}</p>")
-    return more("Choice 3: the rule, and what was tried", html + [f"<p>{note}</p>" for note in choice.get("detail", [])])
+        html += [f"<h3>{result['heading']}</h3>", range_rows(f"{level}s", f"{RIGHT} (precision)", f"{FOUND} (recall)", rows, start),
+                 f"<p>{facts['calls']:,} calls, ${facts['usd']:,.2f}. Wrong {level} matches go from {facts['wrong_now']} to "
+                 f"{facts['wrong_with']}. The check removed {facts['removed']} matches, {facts['removed_right']} of them right, and "
+                 f"added {facts['added']}, {facts['added_right']} of them right.{cost} {result.get('note', '')}</p>"]
+    return html
+
+
+def off_the_line(tuning: dict, results: list[dict], settings: MappingSettings) -> list[str]:
+    """Why today's method is not one of the free cutoffs, and the matches it keeps after the checker rejected their source."""
+    level, checked = tuning[f"{results[0]['table']}_facts"].iloc[0]["level"], settings.checked_level
+    kept = []
+    for result in results:
+        facts, curve = tuning[f"{result['table']}_facts"].iloc[0], tuning[f"{result['table']}_curve"]
+        free = curve[curve["option"] == FREE_CUTOFF].sort_values("recall")
+        if facts["kept"]:
+            line = np.interp(facts["no_kept_recall"], free["recall"], free["precision"])
+            kept.append(f"<b>{result['heading']}:</b> {facts['kept']} matches, {facts['kept_right']} of them right. Without them the dot "
+                        f"moves to {facts['no_kept_precision']:.1f}% right and {facts['no_kept_recall']:.1f}% found, where the line is "
+                        f"at {line:.1f}% right.")
+    return [f"<h3>Why &ldquo;{checked} check only&rdquo; is off the gray line</h3>",
+            f"<p>The line uses one Jev cutoff for every {level}. Today's rule has three: {settings.main_cutoff:g} or more; "
+            f"{settings.fallback_cutoff:g} if a text has nothing that high; {settings.child_cutoff:g} under a matched parent."
+            + (f" It also keeps the {level} of a {checked} that Jev alone matched, even when the checker then rejects the {checked}. "
+               f"{' '.join(kept)}" if kept else "") + "</p>"]
+
+
+def levels_detail(tuning: dict, choice: dict, settings: MappingSettings) -> str:
+    """The rule for trying a check on a level, and the full numbers of each trial."""
+    results = choice.get("results", [])
+    return more("Choice 3: the rule" + (", the ranges and the counts" if results else ""), [
+        "<p><b>Suggested rule:</b> try a check on a level when a third of what it could fix, in precision or recall, is "
+        f"{BAR_GAIN} points or more. Adopt it only if a trial meets our bar and beats a free change of cutoff, and a test on "
+        "other organizations also meets the bar.</p>",
+        *(result_rows(tuning, results, settings) + off_the_line(tuning, results, settings) if results else []),
+        *[f"<p>{note}</p>" for note in choice.get("detail", [])]])
 
 
 # ---------------------------------------------------------------------------
@@ -562,7 +663,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         more("Words used here", [terms(sample)]),
         rules_detail(tuning, status, settings),
         band_detail(tuning, settings),
-        levels_detail(tuning, choices["levels"]),
+        levels_detail(tuning, choices["levels"], settings),
         lines_detail(tuning, settings),
         "<p class='sub'>The mistakes that remain, and their causes, are in Reports 3 and 4.</p>",
         written_by("tuning_report.py")]

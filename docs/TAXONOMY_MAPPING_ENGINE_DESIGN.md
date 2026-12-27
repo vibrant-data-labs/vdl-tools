@@ -271,7 +271,7 @@ can lead to the next. So the report has one section per choice, and a choice kee
 | Part of a choice's section | Written when | What it shows |
 | -- | -- | -- |
 | Why we looked | The question comes up | The chart that raised it, and what we expected |
-| What we tried | A trial or a measurement is done | Each option's precision, recall and cost, always with a free option if there is one |
+| What we found | A trial, a test or a measurement is done | One chart per trial or test: precision and recall of every option, the free ones included, and whether it meets the bar. The ranges, counts and costs are in the fold |
 | Where it stands | Every time | Open, tried, tested, adopted or turned down; who decided, and when |
 
 - **Nothing is replaced.** A result goes below the chart that led to it. That chart stays in the main part, even when the

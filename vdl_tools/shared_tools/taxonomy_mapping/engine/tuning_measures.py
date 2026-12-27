@@ -52,6 +52,10 @@ SAMPLE_TABLE = "sample"                      # one row: the sample, the models a
 JEV_ALONE, METHOD = "jev alone", "method"
 CORE_FIRST, NO_MINOR = "core first", "no minor"
 FREE_CUTOFF, WITH_CHECK = "free cutoff", "with check"
+NARROWEST = "narrowest band"                 # the checker reads from the highest floor tried, up to the method's top
+
+# The free alternatives to a check on another level: accept its entries from one of these Jev scores
+FREE_CUTOFFS = (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9)
 
 # Core lines first: a line counts only if the organization has no match from a line with a lower number
 LINE_ORDER = {"core": 1, "description": 1, "secondary": 2, "minor": 3}
@@ -142,7 +146,11 @@ def measure_rules(sample: dict, halves: np.ndarray, settings: MappingSettings) -
 
 def measure_bands(sample: dict, checks: pd.DataFrame, costs: pd.DataFrame, halves: np.ndarray, run: dict,
                   settings: MappingSettings) -> dict[str, pd.DataFrame]:
-    """Every band on the sample, its cost on all texts, the steps down of the floor, and the choice rule's picks."""
+    """
+    Every band on the sample, its cost on all texts, the steps down of the floor, and the choice rule's picks.
+
+    "bands_rates" has the 95% ranges of the narrowest band and of the method's.
+    """
     tried = band_choice.try_bands(sample, checks, settings)
     prices = band_choice.checker_prices(costs, checks)
     totals = np.stack([band["counts"].sum(axis=0) for band in tried.values()])
@@ -154,7 +162,11 @@ def measure_bands(sample: dict, checks: pd.DataFrame, costs: pd.DataFrame, halve
 
     suggested = band_choice.suggest_band(sample, tried, halves, settings)
     pick = pd.DataFrame([{"floor": suggested["band"][0], "top": suggested["band"][1], "meets_bar": suggested["meets_bar"]}])
-    return {"bands": bands, "bands_steps": band_choice.floor_steps(tried, settings.check_band[1], prices),
+    everything = replace(settings, check_band=(min(band_choice.FLOORS), band_choice.CHECK_ALL))
+    yes, top = checker_yes(sample, checks, everything), settings.check_band[1]
+    versions = {name: to_orgs(three_zone_rule(sample, yes, replace(settings, check_band=band)), sample)
+                for name, band in ((NARROWEST, (max(band_choice.FLOORS), top)), (METHOD, settings.check_band))}
+    return {"bands": bands, "bands_rates": rates_by_level(versions, sample), "bands_steps": band_choice.floor_steps(tried, settings.check_band[1], prices),
             "bands_picks": suggested["picks"], "bands_suggested": pick}
 
 
@@ -196,7 +208,7 @@ def brought_by_children(matched: np.ndarray, d: dict, level: str, settings: Mapp
 def level_check(sample: dict, matched: np.ndarray, trial: dict, run: dict,
                 settings: MappingSettings) -> dict[str, pd.DataFrame]:
     """
-    Measure a check on a level that the method doesn't check, against the method and against a free change of cutoff.
+    Measure a check on a level that the method doesn't check, against the method, a free change of cutoff and no check at all.
 
     With the check, an entry of the level matches a text if a matched entry under it brings it, if Jev scores it at the top
     of the check's band or higher, or if it is in the band and the checker said yes.
@@ -210,7 +222,8 @@ def level_check(sample: dict, matched: np.ndarray, trial: dict, run: dict,
         settings: The taxonomy's settings.
 
     Returns:
-        "<name>_rates" (measures.rates_by_level) and "<name>_facts", one row.
+        "<name>_rates" (measures.rates_by_level); "<name>_facts", one row; and "<name>_curve", one row per free cutoff and per
+        score the check could read from: option (FREE_CUTOFF or WITH_CHECK), start, precision, recall, wrong.
     """
     level, (low, high), columns = trial["level"], trial["band"], sample["columns"][trial["level"]]
     answers = pd.read_parquet(trial["answers"])
@@ -231,11 +244,34 @@ def level_check(sample: dict, matched: np.ndarray, trial: dict, run: dict,
         changed[:, columns] = (brought | accepted)[:, columns]
         return to_orgs(add_parents(changed, sample, settings), sample)
 
-    versions = {METHOD: to_orgs(matched, sample), FREE_CUTOFF: with_level(scores >= trial["free_cutoff"]),
+    # the method comes first: every other version's change is measured from it
+    versions = {METHOD: to_orgs(matched, sample), JEV_ALONE: to_orgs(plain_cutoff_rule(sample, settings), sample),
+                FREE_CUTOFF: with_level(scores >= trial["free_cutoff"]),
                 WITH_CHECK: with_level((scores >= high) | (in_band & yes))}
     n_orgs = len(sample["orgs"])
     summary = pd.concat([rule_search.summary(rule_search.match_counts(m, sample).sum(axis=0)[None], n_orgs, settings)
                          .assign(version=version) for version, m in versions.items()]).set_index("version")
+
+    # every free cutoff, and the check reading from each floor its answers cover
+    options = [(FREE_CUTOFF, start, scores >= start) for start in sorted({*FREE_CUTOFFS, trial["free_cutoff"]})]
+    options += [(WITH_CHECK, start, (scores >= high) | ((scores >= start) & in_band & yes))
+                for start in sorted({low, *(floor for floor in band_choice.FLOORS if floor > low)})]
+    curve, free_changes = [], []
+    for option, start, accepted in options:
+        m = with_level(accepted)
+        row = rule_search.summary(rule_search.match_counts(m, sample).sum(axis=0)[None], n_orgs, settings).iloc[0]
+        curve.append({"option": option, "start": start, "precision": row[f"{level} precision"], "recall": row[f"{level} recall"],
+                      "wrong": int((m & ~sample["labelled"])[:, columns].sum())})
+        if option == FREE_CUTOFF:
+            free_changes.append(row - summary.loc[METHOD])
+
+    # matches the method keeps although the checker rejected the entry under them: Jev alone matched that entry, which
+    # brought this one, and Jev's own score for this one is under every cutoff
+    kept = np.zeros_like(matched)
+    kept[:, columns] = (matched & ~brought & (scores < settings.fallback_cutoff))[:, columns]
+    without_kept = to_orgs(matched & ~kept, sample)
+    kept_orgs = (versions[METHOD] & ~without_kept)[:, columns]
+    no_kept = rule_search.summary(rule_search.match_counts(without_kept, sample).sum(axis=0)[None], n_orgs, settings).iloc[0]
 
     # which matches the check removes and adds, and how many of them are right
     now, checked, right = (m[:, columns] for m in (versions[METHOD], versions[WITH_CHECK], sample["labelled"]))
@@ -245,8 +281,10 @@ def level_check(sample: dict, matched: np.ndarray, trial: dict, run: dict,
              "wrong_now": int((now & ~right).sum()), "wrong_with": int((checked & ~right).sum()),
              "removed": int((now & ~checked).sum()), "removed_right": int((now & ~checked & right).sum()),
              "added": int((checked & ~now).sum()), "added_right": int((checked & ~now & right).sum()),
-             **{f"{key}_meets_bar": rule_search.meets_bar(summary.loc[version] - summary.loc[METHOD], settings, level)
-                for key, version in (("check", WITH_CHECK), ("free", FREE_CUTOFF))}}
+             "kept": int(kept_orgs.sum()), "kept_right": int((kept_orgs & right).sum()),
+             "no_kept_precision": no_kept[f"{level} precision"], "no_kept_recall": no_kept[f"{level} recall"],
+             "check_meets_bar": rule_search.meets_bar(summary.loc[WITH_CHECK] - summary.loc[METHOD], settings, level),
+             "free_meets_bar": any(rule_search.meets_bar(change, settings, level) for change in free_changes)}
 
     # the same check on every text of the run
     if "d" in run:
@@ -254,7 +292,8 @@ def level_check(sample: dict, matched: np.ndarray, trial: dict, run: dict,
         to_read = (d["S"] >= low) & (d["S"] < high) & ~brought_by_children(run["matched"], d, level, settings)
         to_read = to_read[:, d["columns"][level]]
         facts["full_run_usd"] = prices[0] * to_read.any(axis=1).sum() + prices[1] * to_read.sum()
-    return {f"{trial['name']}_rates": rates_by_level(versions, sample), f"{trial['name']}_facts": pd.DataFrame([facts])}
+    return {f"{trial['name']}_rates": rates_by_level(versions, sample), f"{trial['name']}_facts": pd.DataFrame([facts]),
+            f"{trial['name']}_curve": pd.DataFrame(curve)}
 
 
 # ---------------------------------------------------------------------------
@@ -334,8 +373,8 @@ def measure_tuning(folder: Path, sources: dict, settings: MappingSettings, again
     out = Path(folder) / TUNING_FOLDER
     trials = {trial["name"]: trial for trial in sources.get("level_checks", [])}
     # each part, and a table that shows it is saved
-    saved_as = {"method": SAMPLE_TABLE, "rules": "rules", "bands": "bands", "levels": "levels", "lines": "lines",
-                **{name: f"{name}_facts" for name in trials}}
+    saved_as = {"method": SAMPLE_TABLE, "rules": "rules", "bands": "bands_rates", "levels": "levels", "lines": "lines",
+                **{name: f"{name}_curve" for name in trials}}
     unknown = set(again or []) - set(saved_as)
     if unknown:
         raise ValueError(f"No such part: {unknown}. Choose from {list(saved_as)}")

@@ -9,7 +9,7 @@ import pytest
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine import rule_search, tuning_measures
 from vdl_tools.shared_tools.taxonomy_mapping.engine.match_rules import score_matrix, three_zone_rule
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports import tuning_report
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports import tuning_charts, tuning_report
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import add_labels, add_organizations
 from vdl_tools.shared_tools.taxonomy_mapping.engine.tuning_measures import CORE_FIRST, METHOD, NO_MINOR
 
@@ -67,10 +67,14 @@ def test_a_check_on_another_level(make_sample, settings, tmp_path):
     answers.to_parquet(tmp_path / "checks.parquet")
     pd.DataFrame({"given_id": ["x::a#d0", "x::b#d0"], "cost_usd": [0.01, 0.01]}).to_parquet(tmp_path / "usage.parquet")
     trial = {"name": "trial", "level": "Cluster", "answers": tmp_path / "checks.parquet", "band": (0.2, 0.85), "free_cutoff": 0.8}
-    facts = tuning_measures.level_check(sample, matches(sample, settings), trial, {}, settings)["trial_facts"].iloc[0]
+    measured = tuning_measures.level_check(sample, matches(sample, settings), trial, {}, settings)
+    facts, curve = measured["trial_facts"].iloc[0], measured["trial_curve"].set_index(["option", "start"])
     assert facts[["removed", "removed_right", "added", "added_right"]].tolist() == [1, 0, 1, 1]
     assert (facts["wrong_now"], facts["wrong_with"], facts["calls"]) == (1, 0, 2) and facts["usd"] == pytest.approx(0.02)
     assert facts["check_meets_bar"]
+    # the curve holds the same check and free cutoff as the facts, and the check reading from higher up misses Power at 0.4
+    assert curve.loc[("with check", 0.2), "wrong"] == 0 and curve.loc[("free cutoff", 0.8), "wrong"] == 0
+    assert curve.loc[("with check", 0.5), "recall"] < curve.loc[("with check", 0.2), "recall"]
 
     answers[:1].to_parquet(tmp_path / "checks.parquet")
     with pytest.raises(ValueError, match="never read 1 Clusters"):
@@ -147,3 +151,30 @@ def test_report_2_stops_on_unclear_choices_or_another_band(run_with_labels, sett
         build({**CHOICES, "band": {"status": "adopted"}})
     with pytest.raises(ValueError, match="band 0.2 to 0.85"):
         build(CHOICES, replace(settings, check_band=(0.3, 0.85)))
+
+
+def test_found_and_right_keep_their_numbers_apart():
+    # the lower number is written left of its dot ("l"), whichever of the two it is
+    chart = tuning_charts.tradeoff_rows("Reads from", "Cost", [("0.5", "", 60, 90, 10), ("0.2", "adopted", 90, 80, 40)], start=50)
+    assert "<em class='l' style='left:20.0%'>60%</em>" in chart and "<em class='l' style='left:60.0%'>80.0%</em>" in chart
+    assert chart.count("track now") == 1 and "width:25.0%" in chart
+
+
+def test_the_table_of_choices_shows_ranges():
+    before, after = pd.Series({"value": 64.5, "lo": 60.0, "hi": 69.0}), pd.Series({"value": 75.4, "lo": 72.3, "hi": 78.5})
+    cell = tuning_charts.before_after(before, after, start=50)
+    assert "<u style='left:20.0%;width:18.0%;" in cell and "75.4% (95% range 72.3 to 78.5)" in cell
+
+
+def test_the_shaded_area_is_our_bar(settings):
+    """Every corner of the area just meets the bar, and a point just outside it does not."""
+    def meets(recall, precision):
+        change = pd.Series({f"{name} {m}": 0.0 for name in settings.levels for m in ("precision", "recall")}
+                           | {"Cluster recall": recall, "Cluster precision": precision, "organizations matched": 0.0})
+        return rule_search.meets_bar(change, settings, "Cluster")
+    corners = tuning_report.bar_zone({"recall": 0, "precision": 0}, 10)
+    assert all(meets(recall, precision) for recall, precision in corners)
+    left, low_left, low_middle, low_right, bottom = corners[:5]
+    assert not meets(left[0] - 0.1, left[1]) and not meets(low_left[0], low_left[1] - 0.1)
+    assert not meets(low_middle[0] - 0.1, low_middle[1] - 0.1) and not meets(low_right[0] - 0.1, low_right[1])
+    assert not meets(bottom[0], bottom[1] - 0.1)
