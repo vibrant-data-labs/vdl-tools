@@ -150,9 +150,8 @@ Each run writes to its own folder, never into an earlier run's. Its `run.json` h
 `run.json` is written last, so a folder without one is an unfinished run. The method part holds everything that
 can change a result. An update run compares it with the previous run's and stops, naming what differs.
 
-The 16 December run has no such record. `record_earlier_run` writes one beside its files, marked as added later.
-It stops if the settings don't give the stored questions, or the pairs the checker read. So far it was tried on
-links to that folder, not in the folder itself; that is part of step 7.
+The 16 December run had no such record. `record_earlier_run` wrote one beside its files, marked as added later
+(step 7). It stops if the settings don't give the stored questions, or the pairs the checker read.
 
 ## Quote and cap
 
@@ -276,7 +275,7 @@ The engine built their texts and found all 568 answers in the cache. The combine
 and 74,603 rows as December's, equal in every column but the run's own ids, and all 9 export files are identical.
 The quote is 11% above the real cost on 1,500 answers it was not fitted on.
 
-## Step 6 plan: Reports 1, 3 and 4 (drafted 2026-12-26, not built)
+## Step 6: Reports 1, 3 and 4 (built 2026-12-26)
 
 **The split.** The calculations, charts and page sections become shared. One Earth keeps its lists, links and any
 sentence about its own history. The scripts already read level names and most project names from settings, so most
@@ -301,7 +300,7 @@ A run made by the engine has every table and column these reports read. Three th
 - **The test sample's labels.** `label_runs` in `run.json` gives, for the `test` sample, the labels' folder
   (`labels_folder`) and the run they were measured on (`measured_on`). An update run copies it.
 - **What the checker cost in all** ($349.83). The engine records what each run spent, which is $0 in an update run
-  that finds every answer. The 16 December run's own record has no costs yet, so step 7 has to add them.
+  that finds every answer. The 16 December run's costs were added to its record in step 7.
 - **The topics** Report 4 groups subjects into. These come from a small paid step (below).
 
 The separate test-sample export isn't needed. Its 1,618 rows are the full export's rows for the same 400
@@ -483,6 +482,89 @@ The large numbers, color keys and bars that Reports 1, 3 and 4 share are in `rep
 1. The split in the table above, with one list per run.
 2. Rebuild exactly first, and correct the two sentences afterwards.
 3. In an update run, the comparison with the previous run replaces "What the checker adds".
+
+## Step 7: One Earth switches over (built 2026-12-26)
+
+One Earth maps and reports with the engine, and has no second copy of that code. No paid calls were made.
+
+**Results**
+
+| Check, after the 11 files were deleted | Result |
+| -- | -- |
+| Taxonomy (three workbooks), questions, checker instructions | Same |
+| An update run with no new organizations, every paid step switched off | All answers from the stored files; all 9 export files identical |
+| Reports 1 and 3, and the lists of Reports 1 and 4 | Same files as the current artifacts |
+| Report 4 | Same, except its new title and the Pillar label colors, which that earlier copy didn't have |
+| Reports 0 and 2 | Report 0 the same, both versions. Report 2 differs in its run time and in one sentence that named a deleted script |
+| Rule search, both labellers' quotes, and the taxonomy review's files | Same |
+| The 16 December run's folder | Four files added; the other 326 unchanged |
+
+The labelling scripts' paid calls were not tried. The progress page's artifact links to the new reports.
+
+### What was checked before building
+
+- **Eight scripts have to stay for now.** They make the labels, choose the rule and write Reports 0 and 2. The engine
+  gets that code in phase C (VIB-293, VIB-203, VIB-307). All eight use `oe_jev.py`, and some also use
+  `band_checker.py`, `score_step1.py` or `score_step2.py`. Those files are to be deleted, and VIB-297 doesn't say what
+  happens to the scripts that need them.
+- **What they need is small:** reading the taxonomy, the project's paths, the stored scores and checker answers, and
+  folder names.
+- **The engine reads the taxonomy the same way,** also for the older 29 August workbook that Report 0 compares with
+  (137 entries and 657 Sub-Terms, all equal).
+- **Reports 0 and 2 can be compared line by line.** Rebuilt today with One Earth's own code, both Report 0 pages are
+  the same as the stored ones. Report 2 differs only in its printed run time.
+
+### What happens to each file in `oneearth/jev/solutions/`
+
+| Files | What happens |
+| -- | -- |
+| `oe_jev.py`, `build_inputs.py`, `score_step1.py`, `score_step2.py`, `band_checker.py`, `export_full.py`, `inputs_report.py`, `quality_report.py`, `improvement_report.py`, `subject_topics.py`, `overview_page.py` (11 files, about 6,400 lines) | Deleted; the engine does this work |
+| `settings.py` | Rewritten: One Earth's `MappingSettings`, plus the few names the tuning scripts use, and the paths |
+| `checker_oc1e.txt` | New: the checker's instructions, word for word. Today they are put together from pieces of two scripts |
+| `update_run.py` | New: an update run. Opens in PyCharm and runs with ▶ |
+| `build_reports.py` | New: Reports 1, 3 and 4 and the progress page of one run, with One Earth's own words and links |
+| `tuning_files.py` | New and short: finds the stored scores and answers, for the tuning scripts only |
+| `core_labeller.py`, `sub_term_labeller.py`, `rule_search.py`, `tuning_report.py`, `labeller_rules_page.py`, and the three `taxonomy_review_*.py` | Stay until phase C; only what they import changes |
+| `error_groups.py`, `page_style.py` | Stay until phase C, for Reports 0 and 2 only. The engine's versions differ |
+| `DECISIONS.md`, `progress/`, `reports/` | Stay |
+
+**One script for the reports, not one each** (Eric, 2026-12-26). The design first said a short script per report. All
+four pages read the same run, so one script is less to keep in step. A list at its top says which pages to build, because
+Report 1 can be built before the mapping is finished.
+
+**Some tuning code leaves the working copy before phase C.** `band_checker.py` also holds the tests that chose the
+checker's band, and `oe_jev.py` the question wordings that were tried. Phase C will need both. They stay in oneearth's
+git history (commit `4b80edc`); the README says so. VIB-293 should too.
+
+### Order of work
+
+| Part | What | Check |
+| -- | -- | -- |
+| 7a | Settings and checker instructions | Same questions, and the same instructions word for word, as One Earth's own code gives |
+| 7b | Complete the 16 December run's folder. Adds four files and changes none: the run record with its costs, the questions, the checker's requests, and a fixed copy of the dashboard's earlier mapping | `record_earlier_run` stops if the settings don't fit the run; costs are $49.20, $349.83 and $19.42 |
+| 7c | `update_run.py` and `build_reports.py` | An update run on the stored 16,868 organizations, with every paid step switched off, gives all 9 export files identical. Reports 1, 3 and 4 have the same numbers and lists as their current artifacts |
+| 7d | Tuning scripts use the engine and `tuning_files.py` | Reports 0 and 2 the same as stored, except the run time. The labelling scripts still load and find their stored answers |
+| 7e | Delete the 11 files, then repeat the checks of 7c and 7d | Nothing in the repo still mentions a deleted file, except the decision log |
+| 7f | README rewritten to match; an entry in `DECISIONS.md`; progress page links to the new Reports 1, 3 and 4 | Pages opened and looked at |
+
+If a check in 7e fails, the files come back from git. The comparisons themselves stay in a temporary folder.
+
+### Choices made
+
+- **The run's date is 20 December.** That is the date in its export, made after Sub-Terms were added on 19 December.
+  "16 December" is the date of the workbook, and of the report folder.
+- **Old report pages:** the new Reports 1, 3 and 4 replace the stored files in `reports/2026-12-16/`; git keeps the old
+  ones. The old artifacts are left as they are. They are private, so no one else has a link to them.
+- **Order of merging:** the vdl-tools branch first. Until it is on main, One Earth's new scripts work only on a computer
+  with that branch.
+
+### Not in this step
+
+- **A real update with new organizations.** It would be the first paid run through the engine, with its own approval.
+- **The other `jev/` folders** (`orgs`, `activities`, `nature`) and `activity_extraction/`. They are separate code.
+- **A backup of the run folder** (255 MB). The decision log mentions only the dashboard files being copied to S3. The
+  scores, labels and checker answers are in a folder git ignores, on one computer, and the next update run starts from
+  them. Worth doing separately.
 
 ## Decisions (Eric, 2026-12-26)
 

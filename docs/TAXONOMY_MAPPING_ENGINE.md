@@ -164,7 +164,9 @@ Notes on the diagram:
 | Assess | Standard comparison and dashboard check | Report 3 dashboard sections; `drawdown/jev/dashboard_snapshot.py` | VIB-286 |
 
 File names are One Earth's (`oneearth/jev/solutions/`); Drawdown's copies in `drawdown/jev/`
-have the same roles.
+have the same roles. One Earth's Map and Assess scripts were deleted in step 7 (2026-12-26); they are in its git
+history at commit `4b80edc`. Its Tune scripts are still there, but the tests that chose the checker's band were
+in `band_checker.py`, so phase C (VIB-293) has to take those from that commit.
 
 ## Build phases (Linear project P-VIB-14, regrouped 2026-12-21)
 
@@ -199,7 +201,13 @@ and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#bui
 | 6g. Report 4's simpler layout: headline numbers first, detail on click | VIB-284 | built |
 | 6h. Report 1's simpler layout: headline numbers first, detail on click | VIB-284 | built |
 | 6i. Report 1 covers inputs only and can run before the mapping; costs and match rates move to Report 3 | VIB-284 | built |
-| 7. One Earth switches over and its own copies are deleted | VIB-297 | to do |
+| 7. One Earth switches over and its own copies are deleted | VIB-297 | built |
+| 7a. One Earth's settings and checker instructions, in the engine's form | VIB-297 | built |
+| 7b. The 16 December run gets its run record, its costs and a fixed copy of the dashboard's mapping | VIB-297 | built |
+| 7c. Two short scripts: one for an update run, one for the reports | VIB-297 | built |
+| 7d. The tuning scripts stop using the files that will be deleted | VIB-297 | built |
+| 7e. Everything rebuilt from oneearth and compared; then the copies are deleted | VIB-297 | built |
+| 7f. README, decision log and progress page updated | VIB-297 | built |
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy
 is phase C with nothing to carry forward.
