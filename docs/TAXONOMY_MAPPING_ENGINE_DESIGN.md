@@ -168,7 +168,6 @@ All on 2026-12-26, against One Earth's stored 16 December run (16,868 organizati
 **Not checked:**
 
 - **A real paid update.** Only the helper's tests cover the call path.
-- **Drawdown's organizations and reports** through the engine.
 - **The paid calls of One Earth's labelling scripts**, which now import the engine.
 
 **The quotes are estimates.** Jev's are fitted on One Earth's 506,199 stored requests; on Drawdown's they are 12% (full
@@ -189,13 +188,39 @@ pass) and 7% (deep pass) too high. The extraction's is 11% too high on 1,500 ans
 
 ## For phase B: Drawdown
 
-Its export will not match in one column. Where a text stops at a Cluster, Drawdown's `prob` can hold the score of a Solution
-that was not kept; the engine's holds the Cluster's own score. All 36,566 paths and their funding shares of its 14
-December export match, and `prob` differs on 1,250 of them. Its "Why this match?" text is also worded differently.
-VIB-306 asks for an exact match, so both need a decision.
+The steps are in [the plan](TAXONOMY_MAPPING_ENGINE.md#build-phases-linear-project-p-vib-14-regrouped-2026-12-21).
 
-Also needed: its three extra Solution columns in the export, labels pooled from two runs, and its page of model
-instructions.
+**What was checked (2026-12-26, no paid calls).** Drawdown's 14 December run has a new folder in the engine's form. The old
+folder and the published files on S3 are unchanged.
+
+- **Inputs:** the engine builds the same 87,355 texts for the same 16,868 organizations.
+- **Questions and checker:** the same questions and checker instructions, the same 84,004 checker pairs, and the same request
+  text in all 3,000 requests compared.
+- **Export:** the same 36,566 paths, funding shares and texts behind each path. The Drawdown dashboard's own loader reads the new
+  files.
+- **Report 3:** the same accuracy and coverage as Drawdown's own report, and the same comparison with the dashboard.
+- **Update run:** with no new organizations, all 13 export and dashboard files come out identical, with no new calls.
+
+**What differs from the published export:**
+
+- **`prob`** on 1,250 paths that stop at a Cluster. Drawdown's could hold the score of a Solution that was not kept; the engine's
+  is the Cluster's own score. Neither dashboard reads this column.
+- **The "Why this match?" text** and the words in `text_status` and `mapping_status`.
+
+**What Drawdown keeps for itself:** `jev/dashboard_files.py` turns the engine's export into the four files both dashboards read:
+a column called `Activity`, three more Solution columns, and the full organization table.
+
+**The old scripts are deleted.** `drawdown/jev/` had 65 (24,947 lines). The engine replaces 9 of them. The tuning scripts
+imported 4 of those 9 and a chain of older ones, so they couldn't stay when the 9 went. Everything is in Drawdown's history at
+commit `a03b7ad`. The export, dashboard files, reports and update run were checked again after the deletion.
+
+**Decisions (Eric, 2026-12-26):**
+
+1. **Old scripts:** delete them all and note the commit, as for One Earth. Until phase C, Drawdown has no tuning scripts of its
+   own. The labels, decision log and reports stay.
+2. **`prob` and the wording:** accept the engine's.
+3. **The comparison with the 27 November round:** left out of the new Report 3, because the two rounds used different test
+   samples and labelling instructions. The dashboard comparison is kept.
 
 ## For phase C: tuning
 
