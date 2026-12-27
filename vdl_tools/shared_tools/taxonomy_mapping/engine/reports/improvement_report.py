@@ -631,7 +631,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
 
     html = [
         back_link(page.get("progress_url")),
-        f"<h1>{settings.project}: what could be improved in the taxonomy and the mapping</h1>", f"<p class='sub'>{subtitle}</p>",
+        f"<h1>{settings.project} Improvement Report: suggestions from the finished mapping</h1>", f"<p class='sub'>{subtitle}</p>",
         unfinished_notice(work, settings),
         improvement_tiles(work, lines["missing"], len(nested), len(better_text), tested, n_test, low, settings),
         *specific_work_section(table, all_topics, sample, verdicts, lines["missing"], test, settings),
