@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine import paid_steps
-from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import EXPORT_TABLES, MappingSettings
+from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import EXPORT_TABLES, MappingSettings, TuningSettings
 from vdl_tools.shared_tools.taxonomy_mapping.engine.taxonomy import load_deepest, load_nodes
 
 
@@ -117,3 +117,14 @@ def units():
     """Two texts: a line of work and a description."""
     return pd.DataFrame({"activity_id": ["a#d0", "b#description"], "uid": ["a", "b"],
                          "unit_kind": ["line of work", "description"], "state": ["Plants oaks", "Sells solar"]})
+
+
+# every answer option has to be in the labellers' instructions
+ANSWERS = "`yes`, `partly_general`, `partly_specific`, `partly_adjacent`, `no`"
+
+
+@pytest.fixture
+def tuning():
+    return TuningSettings(sample_seed=1, trial_orgs=2, first_per_tenth=1, rest_per_tenth=1, test_per_tenth=1,
+                          labeller_version="l1", labeller_instructions=f"Label each entry: {ANSWERS}\n",
+                          deepest_labeller_version="d1", deepest_labeller_instructions=f"Label each child: {ANSWERS}\n\n")

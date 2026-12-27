@@ -109,25 +109,42 @@ def add_parents(matched: np.ndarray, d: dict, settings: MappingSettings) -> np.n
     return matched
 
 
-def plain_cutoff_rule(d: dict, settings: MappingSettings) -> np.ndarray:
+def tiered_rule(d: dict, main: tuple, fallback: tuple, child: tuple, settings: MappingSettings) -> np.ndarray:
     """
-    Match on Jev's scores alone.
+    Match on Jev's scores alone, with cutoffs that can differ by level.
 
     1. Every entry at the main cutoff or higher.
     2. For a text with none, every entry at the fallback cutoff or higher.
     3. Under each matched entry, the children at the child cutoff or higher.
     Every match brings its parents.
+
+    Parameters:
+        d: From score_matrix.
+        main, fallback, child: One cutoff per level, top to bottom. The child cutoff of the top level is not used.
+        settings: The taxonomy's settings.
     """
     S = d["S"]
-    matched = S >= settings.main_cutoff
+    main_of, fallback_of = np.zeros(S.shape[1]), np.zeros(S.shape[1])          # each entry's cutoffs
+    for i, level in enumerate(settings.levels):
+        main_of[d["columns"][level]] = main[i]
+        fallback_of[d["columns"][level]] = fallback[i]
+
+    matched = S >= main_of
     nothing = ~matched.any(axis=1)
-    matched[nothing] = S[nothing] >= settings.fallback_cutoff
+    matched[nothing] = S[nothing] >= fallback_of
     matched = add_parents(matched, d, settings)
     # from the top down, so a child added here can bring its own children
-    for level in settings.levels[1:]:
+    for i, level in enumerate(settings.levels[1:], start=1):
         columns = d["columns"][level]
-        matched[:, columns] |= matched[:, d["parent"][columns]] & (S[:, columns] >= settings.child_cutoff)
+        matched[:, columns] |= matched[:, d["parent"][columns]] & (S[:, columns] >= child[i])
     return matched
+
+
+def plain_cutoff_rule(d: dict, settings: MappingSettings) -> np.ndarray:
+    """The tiered rule with the settings' three cutoffs, the same at every level."""
+    n = len(settings.levels)
+    return tiered_rule(d, (settings.main_cutoff,) * n, (settings.fallback_cutoff,) * n, (settings.child_cutoff,) * n,
+                       settings)
 
 
 def three_zone_rule(d: dict, yes: np.ndarray, settings: MappingSettings) -> np.ndarray:

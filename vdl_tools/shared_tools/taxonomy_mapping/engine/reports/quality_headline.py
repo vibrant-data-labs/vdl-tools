@@ -74,8 +74,9 @@ def accuracy_words(new: pd.DataFrame, old: pd.DataFrame, old_time: str, new_time
     return f"Accuracy: {found}", " ".join(sentences)
 
 
-def accuracy_chart(new: pd.DataFrame, old: pd.DataFrame | None, measure: str, title: str, settings: MappingSettings) -> str:
-    """One measure at each level: a dot with its 95% range, below the earlier mapping's if there is one."""
+def accuracy_chart(new: pd.DataFrame, old: pd.DataFrame | None, measure: str, title: str, settings: MappingSettings,
+                   tips: tuple[str, str]) -> str:
+    """One measure at each level: a dot with its 95% range, below the earlier one's if there is one. ``tips``: hover names."""
     rows = new[new["measure"] == measure]
     both = rows if old is None else pd.concat([rows, old[old["measure"] == measure]])
     # the axis starts at the 10 below the lowest range, so the ranges are wide enough to see
@@ -96,10 +97,10 @@ def accuracy_chart(new: pd.DataFrame, old: pd.DataFrame | None, measure: str, ti
     html = f"<div><h3>{title}</h3>"
     for level in settings.levels:
         row = pick(rows, level=level)
-        dots, words = dot(row, "This mapping", NEW_COLOR, ""), f"<b>{percent(row['value'])}</b>"
+        dots, words = dot(row, tips[1], NEW_COLOR, ""), f"<b>{percent(row['value'])}</b>"
         if old is not None:
             before = pick(old, level=level, measure=measure)
-            dots = dot(before, "Before", OLD_COLOR, "old") + dots
+            dots = dot(before, tips[0], OLD_COLOR, "old") + dots
             words = (f"{percent(before['value']).rstrip('%')} &rarr; {words}"
                      f"<small class='{verdict(row).split()[0]}'>{verdict(row)}</small>")
         html += f"<div class='row'><span>{level}s</span><div class='track'>{dots}</div><span>{words}</span></div>"
@@ -107,9 +108,20 @@ def accuracy_chart(new: pd.DataFrame, old: pd.DataFrame | None, measure: str, ti
                    f"<s style='left:50%'>{(start + 100) / 2:.0f}%</s><s style='left:100%'>100%</s></div><span></span></div></div>")
 
 
-def accuracy_charts(new: pd.DataFrame, old: pd.DataFrame | None, old_name: str, new_name: str,
-                    settings: MappingSettings) -> list[str]:
-    """Precision and recall at each level side by side, with their key. ``old`` and the names: None, "" without one."""
+def accuracy_charts(new: pd.DataFrame, old: pd.DataFrame | None, old_name: str, new_name: str, settings: MappingSettings,
+                    titles: tuple[str, str] = ("Of the matches made, how many are right",
+                                               "Of the right matches, how many are found"),
+                    tips: tuple[str, str] = ("Before", "This mapping")) -> list[str]:
+    """
+    Precision and recall at each level side by side, with their key.
+
+    Parameters:
+        new: Rows of ``measures.rates_by_level`` for one version.
+        old, old_name, new_name: The version it is compared with, and both names for the key; None and "" without one.
+        settings: The taxonomy's settings.
+        titles: The headings of the two charts.
+        tips: What the hover text calls the old and the new version.
+    """
     items = [("Bars: 95% range", "", ""),
              ("Each chart has its own scale, starting at the 10 below its lowest range", "", "")]
     if old is not None:
@@ -117,8 +129,8 @@ def accuracy_charts(new: pd.DataFrame, old: pd.DataFrame | None, old_name: str, 
                  ("\"Higher\" and \"lower\" test the change on the same organizations, so two bars can overlap a "
                   "little and still differ", "", "")]
     return [key(items), "<div class='two'>",
-            accuracy_chart(new, old, "precision", "Of the matches made, how many are right", settings),
-            accuracy_chart(new, old, "recall", "Of the right matches, how many are found", settings), "</div>"]
+            accuracy_chart(new, old, "precision", titles[0], settings, tips),
+            accuracy_chart(new, old, "recall", titles[1], settings, tips), "</div>"]
 
 
 # ---------------------------------------------------------------------------

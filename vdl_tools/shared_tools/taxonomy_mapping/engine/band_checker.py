@@ -28,31 +28,30 @@ from pydantic import BaseModel
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import UNIT_ID
 from vdl_tools.shared_tools.taxonomy_mapping.engine.jev_scoring import count_sources
 from vdl_tools.shared_tools.taxonomy_mapping.engine.paid_steps import (
+    GATEWAY_CACHING,
     PRICES,
     RequestGroup,
+    claude_cache,
     open_session,
+    quote_claude_calls,
     run_paid_step,
-    token_cost,
+    usage_row,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
 
 CHECKER_WORKERS = 24
 
 # A request's id is this plus the text's id. It is part of the cache's key, so changing it means paying again.
-# A test that asks something else about the same texts needs its own prefix, or it replaces these answers.
+# Tuning asks something else about the same texts, so it has its own prefix (band_choice.py); with this one it
+# would replace the answers of full runs.
 REQUEST_PREFIX = "C::"
 
 # Added to an entry's definition when its children are given as "examples"; the instructions say how they count
 CHILDREN_AS_EXAMPLES = "Examples of the work it covers: {examples}."
 
-# For the quote: characters per token for Claude, and output tokens per call plus per listed entry
-# (measured on 2,272 of One Earth's calls, 2026-12-16)
-CHARS_PER_TOKEN = 3.0
+# For the quote: output tokens per call plus per listed entry (measured on 2,272 of One Earth's calls, 2026-12-16)
 OUTPUT_TOKENS_PER_CALL = 102
 OUTPUT_TOKENS_PER_ENTRY = 54
-
-# Asks the Vercel gateway to use Claude's prompt cache, so the instructions cost less after the first call
-GATEWAY_CACHING = {"providerOptions": {"gateway": {"caching": "auto"}}}
 
 
 class CheckAnswer(BaseModel):
@@ -156,29 +155,15 @@ def reusable_texts(requests: dict[str, str], checker: str, previous: dict) -> se
 # ---------------------------------------------------------------------------
 
 def checker_cache(session, instructions: str, settings: MappingSettings):
-    """The prompt cache for these instructions and this model. The name is only a label."""
-    from vdl_tools.shared_tools.openai.prompt_response_cache_sql import PromptResponseCacheSQL
-    return PromptResponseCacheSQL(session, prompt_str=instructions, model=settings.checker_model,
-                                  prompt_name=f"{settings.project} band checker {settings.checker_version}",
-                                  api_backend="vercel", filter_by_model=True)
+    """The prompt cache for these instructions and the settings' model."""
+    return claude_cache(session, instructions, settings.checker_model,
+                        f"{settings.project} band checker {settings.checker_version}")
 
 
 def quoted_dollars(requests: dict[str, str], listed: pd.DataFrame, instructions: str, price: dict) -> dict[str, float]:
-    """
-    What each call is expected to cost.
-
-    The first call writes the instructions to the model's prompt cache and the others read them. The
-    gateway writes every request to it as well, so the requests are priced as cache writes.
-    """
-    fixed = len(instructions) / CHARS_PER_TOKEN
-    n_listed = listed.groupby(UNIT_ID).size()
-    dollars = {unit_id: token_cost(price, cache_read=fixed, cache_write=len(request) / CHARS_PER_TOKEN,
-                                   output=OUTPUT_TOKENS_PER_CALL + OUTPUT_TOKENS_PER_ENTRY * n_listed[unit_id])
-               for unit_id, request in requests.items()}
-    if requests:
-        first = next(iter(requests))
-        dollars[first] += token_cost(price, cache_write=fixed) - token_cost(price, cache_read=fixed)
-    return dollars
+    """What each call is expected to cost. The more entries it lists, the longer the answer."""
+    output_tokens = OUTPUT_TOKENS_PER_CALL + OUTPUT_TOKENS_PER_ENTRY * listed.groupby(UNIT_ID).size()
+    return quote_claude_calls(requests, instructions, output_tokens.to_dict(), price)
 
 
 def read_answers(responses: dict[str, dict]) -> pd.DataFrame:
@@ -190,7 +175,7 @@ def read_answers(responses: dict[str, dict]) -> pd.DataFrame:
             continue        # an empty response (a refusal): no answers
         call = CheckAnswers.model_validate_json(response["response_text"])
         for entry in call.entries:
-            rows.append({UNIT_ID: request_id.removeprefix(REQUEST_PREFIX), **entry.model_dump(),
+            rows.append({UNIT_ID: request_id.split("::", 1)[1], **entry.model_dump(),
                          "text_quality": call.text_quality, "better_id": call.better_id,
                          "missing_entry": call.missing_entry})
     answers = pd.DataFrame(rows, columns=columns).rename(columns={"entry_id": "node_id"})
@@ -199,7 +184,7 @@ def read_answers(responses: dict[str, dict]) -> pd.DataFrame:
 
 def run_checker(units: pd.DataFrame, scores: pd.DataFrame, nodes: pd.DataFrame, deepest_entries: pd.DataFrame,
                 settings: MappingSettings, folder: Path, cap_usd: float | None = None, run: bool = False,
-                previous: dict | None = None) -> dict | None:
+                previous: dict | None = None, request_prefix: str = REQUEST_PREFIX) -> dict | None:
     """
     Get the checker's answer on every pair inside the band.
 
@@ -213,6 +198,7 @@ def run_checker(units: pd.DataFrame, scores: pd.DataFrame, nodes: pd.DataFrame, 
         run: False prints the quote and makes no calls.
         previous: The previous run's "checks", "requests" and "checker" (as returned here), to reuse its
             answers (None: don't).
+        request_prefix: How the request ids start. Use another one for a test, so it can't replace a run's answers.
 
     Returns:
         None if calls are needed and run is False. Otherwise a dict with:
@@ -221,6 +207,8 @@ def run_checker(units: pd.DataFrame, scores: pd.DataFrame, nodes: pd.DataFrame, 
         "requests": activity_id -> the request's fingerprint;
         "checker": the fingerprint of the model and its instructions;
         "not_answered": the requests with no answer;
+        "costs": what each call to the model cost (activity_id, cost_usd), whenever it was made. Texts reused
+            from the previous run are not in it;
         "counts": how many requests were answered from each source.
     """
     instructions = full_instructions(nodes, settings)
@@ -238,8 +226,8 @@ def run_checker(units: pd.DataFrame, scores: pd.DataFrame, nodes: pd.DataFrame, 
                "max_output_tokens": settings.checker_max_output_tokens, "extra_body": GATEWAY_CACHING}
     with open_session() as session:
         group = RequestGroup(cache=checker_cache(session, instructions, settings),
-                             requests=[(REQUEST_PREFIX + unit_id, request) for unit_id, request in to_ask.items()],
-                             quoted_usd={REQUEST_PREFIX + unit_id: usd for unit_id, usd in dollars.items()},
+                             requests=[(request_prefix + unit_id, request) for unit_id, request in to_ask.items()],
+                             quoted_usd={request_prefix + unit_id: usd for unit_id, usd in dollars.items()},
                              call_kwargs=options)
         step = run_paid_step("checker", [group], price, cap_usd, folder, run=run, max_workers=CHECKER_WORKERS,
                              warm_up=True)
@@ -255,5 +243,9 @@ def run_checker(units: pd.DataFrame, scores: pd.DataFrame, nodes: pd.DataFrame, 
     checks = listed.merge(answers, on=[UNIT_ID, "node_id"], how="left")
     checks["answered"] = checks["answer"].notna()
     checks["answer"] = checks["answer"].fillna("no")
-    return {"checks": checks, "requests": {unit_id: fingerprint(request) for unit_id, request in requests.items()},
-            "checker": checker, "not_answered": step["failed"], "counts": count_sources(len(reused), step)}
+    costs = pd.DataFrame([{UNIT_ID: request_id.split("::", 1)[1],
+                           "cost_usd": usage_row(request_id, response["response_full"], price)["cost_usd"]}
+                          for request_id, response in step["answers"][0].items()], columns=[UNIT_ID, "cost_usd"])
+    return {"checks": checks, "costs": costs, "checker": checker,
+            "requests": {unit_id: fingerprint(request) for unit_id, request in requests.items()},
+            "not_answered": step["failed"], "counts": count_sources(len(reused), step)}

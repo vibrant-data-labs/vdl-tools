@@ -180,19 +180,19 @@ Notes on the diagram:
 | Map | Band checker, match rule, roll-up, export | engine: `band_checker.py`, `match_rules.py`, `export.py` | VIB-292 |
 | Map | One entry point for a pipeline | engine: `run_mapping.py`, `run_record.py` | VIB-296 |
 | All | Quote-and-cap guard on every paid step | engine: `paid_steps.py` | VIB-295 |
-| Tune | Samples, labellers, rule search | `core_labeller.py`, `sub_term_labeller.py` / `activity_labeller.py`, `rule_search.py` | VIB-293 |
+| Tune | Samples, labellers, rule search, the checker's band | engine: `samples.py`, `labeller.py`, `deepest_labeller.py`, `rule_search.py`, `band_choice.py`, `tuning_measures.py` | VIB-293 |
 | Tune | Roll-up: every line of work, or core first | none yet; "core first" is in `activity_jev/activities.py`, in vdl-tools' git history at `67823a7` | VIB-293 |
 | Tune | Taxonomy review | `taxonomy_review_inputs.py`, `_findings.py`, `_report.py` | VIB-203 |
 | Tune | Carry forward earlier labels | none yet (method Part C, untested) | VIB-302 |
 | Tune | Children in a parent's question, as a setting | engine setting `children_in_question`; Drawdown's test is `activity_examples_test.py`, in its git history | VIB-305 |
 | Assess | Reports 1, 3 and 4, progress page, page style | engine: `reports/` | VIB-294 |
-| Tune | Reports 0 and 2 | `taxonomy_review_report.py`, `tuning_report.py` | VIB-307 |
+| Tune | Report 2 | engine: `tuning_report.py`, `tuning_charts.py`; words in each project's `tuning_choices.py` | VIB-307 |
+| Tune | Report 0 | `taxonomy_review_report.py` | VIB-307 |
 | Assess | Standard comparison and dashboard check | engine: `reports/comparison.py`. The script that copied the dashboard's mapping is Drawdown's `dashboard_snapshot.py`, in its git history at `a03b7ad` | VIB-286 |
 
 "Engine" is `vdl_tools/shared_tools/taxonomy_mapping/engine/`. The Tune scripts are One Earth's
 (`oneearth/jev/solutions/`). One Earth's old Map and Assess scripts are in its git history at commit `4b80edc`, and all of
-Drawdown's old scripts are in its history at `a03b7ad`. The tests that chose the checker's band are in both
-histories (`band_checker.py`), and phase C (VIB-293) has to take them from there.
+Drawdown's old scripts are in its history at `a03b7ad`.
 
 ## Build phases (Linear project P-VIB-14, regrouped 2026-12-21)
 
@@ -247,6 +247,25 @@ run, with no paid calls. The results are in the
 | 4. Reports 1, 3 and 4 and the progress page, in the engine's layout | VIB-306, VIB-284 | Same numbers as Drawdown's own reports; pages rendered and looked at | built |
 | 5. Two short scripts: one for an update run, one for the reports | VIB-306 | An update with no new organizations changes nothing | built |
 | 6. The old scripts are deleted; README, decision log and mapping skill updated | VIB-306 | Steps 3 to 5 run again after the deletion | built |
+
+**The steps of phase C (proposed 2026-12-27).** Eric approved steps 1, 2 and 4 the same day, and they are built and checked
+([results](TAXONOMY_MAPPING_ENGINE_DESIGN.md#for-phase-c-tuning)). The others are not approved yet. Steps 1 to 5 use stored scores, labels and
+checker answers, so they cost nothing. Any step of $1 or more waits for approval.
+
+| Step | Issue | Checked by | Paid calls |
+| -- | -- | -- | -- |
+| 1. Samples and labellers: draw the samples, label them, and label the deepest level. Each taxonomy keeps its own answer rules | VIB-293 | One Earth's December samples, requests and labels come out the same | none |
+| 2. Rule search and the checker's band, in one place | VIB-293 | Both projects' bands are measured again. One Earth: 0.2 to 0.85, the adopted one. Drawdown: 0.2 to 0.85; the adopted one is 0.2 to 0.9, chosen with an earlier rule | none |
+| 3. The other method choices, measured on the same labels: the roll-up (is the match true?), how much "minor" lines count, and which parents a deep pass covers | VIB-293, VIB-281, VIB-303 | The numbers already recorded in the issues | none |
+| 4. Report 2 (tuning), in the simpler layout: the suggested method first, then one section per choice (why we looked, what we tried, where it stands), which stays as the tuning goes on ([method](TAXONOMY_MAPPING_ENGINE_DESIGN.md#for-phase-c-tuning)). | VIB-307 | Same numbers as the approved mock-up; Drawdown's page built too; pages rendered and looked at | none |
+| 5. One script per project for an improve run, which lists every choice with the last run's value. The old tuning scripts are deleted | VIB-293, VIB-305 | Steps 1 to 4 run again after the deletion | none |
+| 6. Is a match central to the organization? Label a small new set, then choose the roll-up and how "minor" lines count | VIB-293, VIB-281 | Eric labels 20 organizations blind | trial under $1; about $9 to $13 in all |
+| 7. Carry earlier labels forward when the taxonomy changes | VIB-302 | 50 untouched texts labelled again give the same answers | about $2 to $3 |
+| 8. Taxonomy review and Report 0, which also run on a taxonomy with no mapping | VIB-203, VIB-307 | It finds the 36 cases found by hand in Drawdown's 25 November taxonomy | quoted first |
+
+Step 8 doesn't depend on the others. A checker for the deepest level (VIB-280) is left out for now: that level
+doesn't move funding, and a full run would need about 100,000 calls. Phase C ends with the tools checked on December's data. The first real
+improve run is a separate decision, with its own quote.
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy
 is phase C with nothing to carry forward.
