@@ -25,9 +25,9 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     WHITE_INK,
     bar_row,
     key,
+    percent,
     tiles,
 )
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import percent
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.stopped_work import subject_key
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
 

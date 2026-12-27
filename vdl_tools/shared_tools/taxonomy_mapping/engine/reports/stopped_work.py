@@ -5,7 +5,7 @@ Work that stops above the checked level
 A text "stops" when it matches an entry of the middle level (a Sub-Pillar, a Cluster) but none of the checked
 level's entries (Solutions) under it. Report 4 and the topics it lists both start from these texts.
 
-No paid calls. Moved from oneearth/jev/solutions/improvement_report.py.
+No paid calls.
 """
 
 from pathlib import Path

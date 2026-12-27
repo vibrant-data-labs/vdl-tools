@@ -8,8 +8,7 @@ How good a mapping is: the measures the reports share
 - ``deepest_level``     how deep each organization's matches go (no labels needed).
 - ``shares``            outcomes as shares of organizations and of funding.
 
-An organization matches an entry if any of its texts does. No paid calls. Moved from oneearth/jev/solutions
-(quality_report.py, rule_search.py).
+An organization matches an entry if any of its texts does. No paid calls.
 """
 
 import json
@@ -225,23 +224,13 @@ def depth_outcomes(settings: MappingSettings) -> list[str]:
     return [f"reaches a {checked}", f"stops at a {middle}", f"stops at the {top}", "no match"]
 
 
-def depth_outcome(matched: np.ndarray, test: dict, settings: MappingSettings, top_name: str | None = None) -> pd.Series:
-    """
-    Where each test organization's mapping ends (one of ``test_outcomes``), judged by the labels.
-
-    With ``top_name``, only that top-level entry's part of the taxonomy counts, and only the organizations the
-    mapping or the labeller puts there. "no match" then means the labeller puts it there and the mapping doesn't.
-    """
-    nodes = test["nodes"]
-    kept = np.ones(len(nodes), dtype=bool) if top_name is None else (nodes[settings.top_level] == top_name).to_numpy()
-    checked = (nodes["level"] == settings.checked_level).to_numpy()[kept]
-    m, y = matched[:, kept], test["labelled"][:, kept]
-    reaches = m[:, checked].any(1)
-    reaches_right = (m & y)[:, checked].any(1)
-    one_fits = y[:, checked].any(1)
+def depth_outcome(matched: np.ndarray, test: dict, settings: MappingSettings) -> np.ndarray:
+    """Where each test organization's mapping ends (one of ``test_outcomes``), judged by the labels."""
+    checked = test["columns"][settings.checked_level]
+    m, y = matched[:, checked], test["labelled"][:, checked]
+    reaches_right, reaches, one_fits, any_match = (m & y).any(1), m.any(1), y.any(1), matched.any(1)
     names = test_outcomes(settings)
-    outcome = np.select([reaches_right, reaches, m.any(1) & one_fits, m.any(1)], names[:4], names[4])
-    return pd.Series(outcome, index=test["orgs"])[m.any(1) | y.any(1) | (top_name is None)]
+    return np.select([reaches_right, reaches, any_match & one_fits, any_match], names[:4], names[4])
 
 
 def deepest_level(matched: np.ndarray, d: dict, settings: MappingSettings) -> np.ndarray:
@@ -253,16 +242,14 @@ def deepest_level(matched: np.ndarray, d: dict, settings: MappingSettings) -> np
     return outcome
 
 
-def shares(outcome, order: list[str], funding=None) -> pd.DataFrame:
+def shares(outcome, order: list[str], funding) -> pd.DataFrame:
     """
-    Each outcome's share of organizations and, with ``funding``, of funding.
+    Each outcome's share of organizations and of funding.
 
     Returns:
         DataFrame with weight, outcome, rank (the outcome's place in ``order``) and share (0 to 1).
     """
-    weights = {BY_COUNT: np.ones(len(outcome))}
-    if funding is not None:
-        weights[BY_FUNDING] = np.asarray(funding, dtype=float)
+    weights = {BY_COUNT: np.ones(len(outcome)), BY_FUNDING: np.asarray(funding, dtype=float)}
     rows = []
     for name, weight in weights.items():
         share = pd.Series(weight).groupby(np.asarray(outcome)).sum() / weight.sum()

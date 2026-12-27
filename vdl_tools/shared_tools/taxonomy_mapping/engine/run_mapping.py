@@ -31,11 +31,7 @@ import pandas as pd
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine.band_checker import REQUEST_PREFIX, run_checker
 from vdl_tools.shared_tools.taxonomy_mapping.engine.export import build_export, write_export
-from vdl_tools.shared_tools.taxonomy_mapping.engine.extraction import (
-    EXTRACTION_FOLDER,
-    OVERLAY_URI,
-    extract_new_organizations,
-)
+from vdl_tools.shared_tools.taxonomy_mapping.engine.extraction import EXTRACTION_FOLDER, extract_new_organizations
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import UNIT_ID, build_inputs, read_extraction
 from vdl_tools.shared_tools.taxonomy_mapping.engine.jev_scoring import deep_pass, deep_pass_parents, full_pass
 from vdl_tools.shared_tools.taxonomy_mapping.engine.match_rules import (
@@ -101,8 +97,7 @@ def step_record(step: str, result: dict, folder: Path) -> dict:
 
 def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: Path, settings: MappingSettings,
                 folder: Path, previous_folder: Path, caps_usd: dict[str, float] | None = None, run: bool = False,
-                run_kind: str = "update", run_name: str | None = None, website_exclusions: Path | None = None,
-                website_overlay: str = OVERLAY_URI) -> dict | None:
+                run_kind: str = "update", website_exclusions: Path | None = None) -> dict | None:
     """
     Map a table of organizations and write the run's folder.
 
@@ -111,16 +106,14 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
         extraction_uri: The activity extraction to start from. None: the one the previous run ended with.
         taxonomy_file: The taxonomy workbook.
         settings: The taxonomy's settings, with its adopted method.
-        folder: This run's own new folder.
+        folder: This run's own new folder. Its name is the run's name, shown as the source in the dashboard's evidence.
         previous_folder: The run this one updates. Nothing in it is changed.
         caps_usd: The most each paid step may cost, as approved: "extraction", "full_pass", "checker",
             "deep_pass", "subject_topics". A step that is not named runs only if it is under $1. Naming a
             step with 0 keeps it from running at all.
         run: False makes no calls for a step of $1 or more, or for one with a cap.
         run_kind: "update". The others are not built yet.
-        run_name: The name shown as the source in the dashboard's evidence. The folder's name if not given.
         website_exclusions: A csv of recorded websites that aren't the organization's (uid, website_usable).
-        website_overlay: The file of website pages recovered outside the page cache.
 
     Returns:
         The export's tables (export.build_export), or None when there are calls to pay for and run is False.
@@ -157,7 +150,7 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
     new_orgs = pool.loc[~pool["uid"].isin(tried), ["uid", "Organization", "Website", "Description"]]
     if len(new_orgs):
         added = extract_new_organizations(new_orgs, extraction_uri, extraction, folder, caps.get("extraction"), run,
-                                          website_exclusions, website_overlay)
+                                          website_exclusions)
         if added is None:
             print("The other steps can be quoted once the extraction is done.")
             return None
@@ -202,9 +195,8 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
     stop_if_unfinished("deep_pass", deep["not_answered"])
 
     # the export
-    run_name = run_name or folder.name
     checks = checked["checks"]
-    tables, summary = build_export(orgs, units, nodes, deepest_entries, scores, checks, deep["scores"], run_name,
+    tables, summary = build_export(orgs, units, nodes, deepest_entries, scores, checks, deep["scores"], folder.name,
                                    f"{settings.checker_version}, {settings.checker_model}", settings)
     write_export(tables, folder / EXPORT_FOLDER, settings)
 
@@ -227,7 +219,7 @@ def run_mapping(pool: pd.DataFrame, extraction_uri: str | None, taxonomy_file: P
         steps["extraction"] = json.loads(own_extraction.read_text())
         calls_failed["extraction"] = steps["extraction"]["answers_from"]["not answered"]
     record = {
-        "run": run_name, "run_kind": run_kind, "run_date": date.today().isoformat(),
+        "run": folder.name, "run_kind": run_kind, "run_date": date.today().isoformat(),
         "previous_run": str(previous_folder.resolve()), "extraction": extraction_uri,
         "organizations": len(orgs), "texts": len(units),
         "organizations_not_in_previous_run": n_new_orgs, "texts_not_in_previous_run": n_new_texts,

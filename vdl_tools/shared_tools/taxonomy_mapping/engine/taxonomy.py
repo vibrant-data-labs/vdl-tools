@@ -7,8 +7,8 @@ Load a taxonomy workbook and build Jev's questions
 - ``add_question_text``   the question for each entry of ``load_nodes``.
 - ``build_question_sets`` those questions as the sets Jev is sent, one per request.
 
-Moved from oneearth/jev/solutions/oe_jev.py, with what Drawdown's version needs. The wording of a
-question set is part of the prompt cache's key, so any change to it means paying for the scores again.
+The wording of a question set is part of the prompt cache's key, so any change to it means paying for the
+scores again.
 """
 
 import json
@@ -21,8 +21,8 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSetti
 # Jev takes at most about this many tokens of questions in one request
 MAX_REQUEST_TOKENS = 64_000
 
-# The sentence added to a parent's question when its children are given as "examples". Written for One
-# Earth's next run (Eric, 2026-12-18): examples widen the entry, and leaving them out doesn't narrow it.
+# The sentence added to a parent's question when its children are given as "examples". Examples
+# widen the entry, and leaving them out doesn't narrow it (Eric, 2026-12-18).
 CHILDREN_AS_EXAMPLES = (
     "Examples of the work it covers: {examples}. These are examples, not a complete list: "
     "they show how wide the {level} is. Work that fits the definition counts whether or not it is one of them.")
@@ -60,7 +60,7 @@ def clean_names(df: pd.DataFrame, name_columns: list[str], settings: MappingSett
     return df
 
 
-def id_prefixes(taxonomy_file: Path, settings: MappingSettings) -> tuple[str, str]:
+def workbook_prefixes(taxonomy_file: Path, settings: MappingSettings) -> tuple[str, str]:
     """The workbook's two id prefixes; stops on a workbook that has none."""
     name = Path(taxonomy_file).name
     if name not in settings.id_prefixes:
@@ -108,7 +108,7 @@ def load_nodes(taxonomy_file: Path, settings: MappingSettings) -> pd.DataFrame:
             nodes = nodes.drop(rows.index[~has_parent])
     nodes = nodes.reset_index(drop=True)
 
-    prefix = id_prefixes(taxonomy_file, settings)[0]
+    prefix = workbook_prefixes(taxonomy_file, settings)[0]
     nodes.insert(0, "node_id", [f"{prefix}{i:03d}" for i in range(len(nodes))])
     return nodes
 
@@ -143,7 +143,7 @@ def load_deepest(taxonomy_file: Path, nodes: pd.DataFrame, settings: MappingSett
     if df["Definition"].isin(["", "nan"]).any():
         raise ValueError(f"{deepest} entries without a definition")
 
-    prefix = id_prefixes(taxonomy_file, settings)[1]
+    prefix = workbook_prefixes(taxonomy_file, settings)[1]
     df.insert(0, settings.deepest_id_column, [f"{prefix}{i:04d}" for i in range(len(df))])
     df["question"] = [settings.deepest_question.format(level=deepest, name=row[deepest],
                                                        solution=row[settings.checked_level],

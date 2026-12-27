@@ -12,8 +12,7 @@ run to start from.
 Organizations of the previous run are not read again, even if their website has changed.
 
 It doesn't scrape: scrape new organizations' websites first. The printed counts say how many have no stored
-text. Moved from drawdown/jev/extract_activities_v2.py, which made the December 2026 extraction. Its calls
-go through run_paid_step, with a quote and an approved cap.
+text. The calls go through run_paid_step, with a quote and an approved cap.
 """
 
 import json
@@ -26,7 +25,7 @@ from vdl_tools.shared_tools.activity_extraction.extraction import MAX_PROMPT_CHA
 from vdl_tools.shared_tools.activity_extraction.extraction import build_inputs as extraction_requests
 from vdl_tools.shared_tools.activity_extraction.general import GENERAL_EXTRACTION_PROMPT_V2_DEEPSEEK
 from vdl_tools.shared_tools.activity_extraction.pipeline import ExtractionResult, build_result
-from vdl_tools.shared_tools.activity_extraction.website_text import OVERLAY_URI, stored_website_texts
+from vdl_tools.shared_tools.activity_extraction.website_text import stored_website_texts
 from vdl_tools.shared_tools.parquet_cache import get_lineage
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import FALLBACK
 from vdl_tools.shared_tools.taxonomy_mapping.engine.paid_steps import (
@@ -79,14 +78,13 @@ def description_text(organization: pd.Series) -> str | None:
     return f"URL: {website if has_website else 'unknown'}\nTEXT: {description}" if description else None
 
 
-def first_texts(new_orgs: pd.DataFrame, website_exclusions: Path | None, overlay_uri: str) -> pd.DataFrame:
+def first_texts(new_orgs: pd.DataFrame, website_exclusions: Path | None) -> pd.DataFrame:
     """
     The first text of each organization: its website's, or its description where no website text is stored.
 
     Parameters:
         new_orgs: One row per organization, with uid, Organization, Website and Description.
         website_exclusions: A csv of recorded websites that aren't the organization's (uid, website_usable).
-        overlay_uri: The file of recovered website pages.
 
     Returns:
         new_orgs without Description, plus source ("website", "description" or "none") and text.
@@ -96,7 +94,7 @@ def first_texts(new_orgs: pd.DataFrame, website_exclusions: Path | None, overlay
         sites = pd.read_csv(website_exclusions, dtype=str)
         excluded = sites.loc[sites["website_usable"].str.strip().str.lower() == "false", "uid"].str.strip()
         usable_site = usable_site.mask(new_orgs["uid"].isin(excluded))
-    website_texts = stored_website_texts(usable_site.tolist(), PROMPT.text, overlay_uri)
+    website_texts = stored_website_texts(usable_site.tolist(), PROMPT.text)
 
     from_website = usable_site.map(website_texts)
     from_description = new_orgs.apply(description_text, axis=1)
@@ -183,8 +181,8 @@ def extraction_tables(texts: pd.DataFrame, profiles: dict, run_id: str) -> Extra
 
 def extract_new_organizations(new_orgs: pd.DataFrame, extraction_uri: str,
                               earlier: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame], folder: Path,
-                              cap_usd: float | None = None, run: bool = False, website_exclusions: Path | None = None,
-                              overlay_uri: str = OVERLAY_URI) -> dict | None:
+                              cap_usd: float | None = None, run: bool = False,
+                              website_exclusions: Path | None = None) -> dict | None:
     """
     Read the new organizations' lines of work, and save them with the earlier ones in the run's folder.
 
@@ -195,14 +193,14 @@ def extract_new_organizations(new_orgs: pd.DataFrame, extraction_uri: str,
         folder: This run's own folder. The result goes to its "extraction" folder, laid out like a published one.
         cap_usd: The most this step may cost, both passes together, as approved.
         run: False makes no calls.
-        website_exclusions, overlay_uri: See first_texts.
+        website_exclusions: See first_texts.
 
     Returns:
         What was read and paid, also saved as extraction/run.json; None when there are calls to pay for and run
         is False.
     """
     stop_if_other_prompt(extraction_uri)
-    texts = first_texts(new_orgs, website_exclusions, overlay_uri)
+    texts = first_texts(new_orgs, website_exclusions)
     sent = texts[texts["source"] != "none"].assign(request_id=lambda t: t["uid"])
     with open_session() as session:
         step = ask(session, sent, folder, cap_usd, run)

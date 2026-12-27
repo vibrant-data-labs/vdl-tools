@@ -13,7 +13,7 @@ It reads two small tables the project keeps by hand, updated when a stage finish
                      the evidence is written down).
 
 Text in backticks (`like this`) shows as code. The stages are the same for every project, so they are here and not in the
-tables. No paid calls. Moved from oneearth/jev/solutions/overview_page.py.
+tables. No paid calls.
 """
 
 import re

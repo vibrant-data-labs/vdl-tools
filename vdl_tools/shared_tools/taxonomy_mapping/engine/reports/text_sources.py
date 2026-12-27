@@ -18,8 +18,8 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     WHITE_INK,
     bar_row,
     key,
+    percent,
 )
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import percent
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
 
 MIN_TO_COMPARE = 30          # an organization type needs this many of both kinds of text to be compared

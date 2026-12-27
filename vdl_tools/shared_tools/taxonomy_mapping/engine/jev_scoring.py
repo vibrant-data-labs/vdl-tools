@@ -13,8 +13,8 @@ answer comes from the first of these that has it:
 2. the prompt cache;
 3. a paid call, inside the approved cap (paid_steps.py). Without ``run=True`` no call is made.
 
-Moved from oneearth/jev/solutions (oe_jev.py, score_step1.py and score_step2.py). Re-scoring only the
-entries that a new taxonomy version changed is not here yet: an update run keeps its taxonomy.
+Re-scoring only the entries that a new taxonomy version changed is not here yet: an update run keeps its
+taxonomy.
 """
 
 import json

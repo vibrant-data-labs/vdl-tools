@@ -28,11 +28,12 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     html_table,
     key,
     more,
+    percent,
     stacked_bar,
     tiles,
     write_page,
+    written_by,
 )
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import percent
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.text_sources import (
     DESCRIPTION,
     DESCRIPTION_ONLY,
@@ -266,8 +267,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         more("Words used here", [terms_box(orgs)]),
         more("The largest organizations under each fix", largest_by_fix(orgs)) if (orgs["fix"] != "").any() else "",
         doubtful_websites(orgs),
-        "<p class='sub' style='margin-top:28px'>Written by <code>inputs_report.py</code> (vdl-tools) from stored results; "
-        "no new AI calls.</p>"]
+        written_by("inputs_report.py")]
     search = (f"The text the {settings.taxonomy_name} mapping reads: where each organization's text comes from, and "
               "which organizations need better text.")
     out_file = write_page(html, title, search, out_folder, PAGE_FILE, style=HEADLINE_STYLE + NUMBER_BESIDE_BAR)

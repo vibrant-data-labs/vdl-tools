@@ -5,8 +5,6 @@ Why a mapping's mistakes happen
 Each wrong or missed match at the checked level goes into a group, by the answer a model gave about it: the
 labeller's for a wrong match, the checker's for a missed one, or Jev's score if the checker never saw it. Each
 group points to a different fix.
-
-Moved from oneearth/jev/solutions (error_groups.py, and the mistakes section of quality_report.py).
 """
 
 import altair as alt
@@ -147,8 +145,7 @@ def mistakes_chart(mistakes: pd.DataFrame, bars: list[str], steps: list[str], ch
     ).properties(width=360, height=34 * len(bars))
 
 
-def mistakes_section(mistakes: pd.DataFrame, sample: str, labeller: str, checker: str,
-                     settings: MappingSettings) -> list[str]:
+def mistakes_section(mistakes: pd.DataFrame, labeller: str, checker: str, settings: MappingSettings) -> list[str]:
     """Who answers, what each answer means, the key, the chart, and one sentence on the largest groups."""
     checked = settings.checked_level
     key = mistake_groups(settings)
@@ -172,7 +169,7 @@ def mistakes_section(mistakes: pd.DataFrame, sample: str, labeller: str, checker
               + (f"; next come {' and '.join(describe(g) for g in found[1:3])}" if len(found) > 1 else "")
               + f". {sizes['partly_specific']} point to a definition that is too narrow.")
     return [
-        f"<p>The {sample} has {n_wrong} wrong and {len(mistakes) - n_wrong} missed {checked} matches, each one an "
+        f"<p>The test sample has {n_wrong} wrong and {len(mistakes) - n_wrong} missed {checked} matches, each one an "
         f"organization and a {checked}. Two AI models answer about each match, with the same answer rules: the "
         f"<b>labeller</b> ({labeller}; its answers are our reference) and the <b>checker</b> ({checker}; part of the "
         "mapping, it reads the borderline matches). Besides yes or no, each can answer one of three kinds of "

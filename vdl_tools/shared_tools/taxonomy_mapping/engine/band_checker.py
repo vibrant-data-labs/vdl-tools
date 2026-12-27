@@ -14,7 +14,7 @@ A text's answers come from the first of these that has them:
 The stored answers come first because the cache keeps one answer per request id. A later test that used
 the same ids replaced 477 of One Earth's December 2026 answers there.
 
-Moved from the full stage of oneearth/jev/solutions/band_checker.py. The instructions stay in each project.
+The instructions are each project's own, in its settings.
 """
 
 import hashlib

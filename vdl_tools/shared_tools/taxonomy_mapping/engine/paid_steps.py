@@ -38,9 +38,9 @@ PRICES = {
     # prompts under 100,000 tokens only
     "anthropic/claude-haiku-5.5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
     "openai/gpt-5.6-sol": {"input": 4.00, "output": 20.00, "cache_read": 0.40, "cache_write": 5.00},
-    # Baseten, re-checked 2026-12-13 (drawdown/jev/extract_activities_v2.py)
+    # Baseten, re-checked 2026-12-13
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": {"input": 0.30, "output": 1.20, "cache_read": 0.007, "cache_write": 0.30},
-    # Jev charges for input only (One Earth's settings.py, December 2026)
+    # Jev charges for input only, December 2026
     "typesafe-ai/jev": {"input": 0.042, "output": 0.0, "cache_read": 0.042, "cache_write": 0.042},
 }
 

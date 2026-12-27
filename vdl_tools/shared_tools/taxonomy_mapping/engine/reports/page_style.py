@@ -3,10 +3,11 @@ The shared look of the report pages
 ===================================
 
 Page style, charts with hover text, the large numbers and bars at the top of a report, and small pieces of text used by
-several reports. Moved from oneearth/jev/solutions/page_style.py.
+several reports.
 """
 
 import re
+from datetime import date
 from pathlib import Path
 
 import altair as alt
@@ -33,6 +34,33 @@ NOTICE_STYLE = ("<style>.notice{background:#fff4e5;border-left:4px solid #e0a040
 # ---------------------------------------------------------------------------
 # Text
 # ---------------------------------------------------------------------------
+
+# what every report means by a text
+TEXT_MEANING = ("<b>Text:</b> a line of work (one kind of work an organization does, extracted by an AI model from its "
+                "website or description) or an organization's short description. ")
+
+
+def day(iso_date: str) -> str:
+    """'2026-12-16' as '16 December 2026'."""
+    d = date.fromisoformat(iso_date)
+    return f"{d.day} {d:%B %Y}"
+
+
+def month(iso_date: str) -> str:
+    """'2026-12-16' as 'December'."""
+    return f"{date.fromisoformat(iso_date):%B}"
+
+
+def percent(value: float) -> str:
+    """A whole percentage; a dash when there was nothing to measure."""
+    return "–" if pd.isna(value) else f"{value:.0f}%"
+
+
+def written_by(script: str) -> str:
+    """The last line of a report."""
+    return (f"<p class='sub' style='margin-top:28px'>Written by <code>{script}</code> (vdl-tools) from stored results; "
+            "no new AI calls.</p>")
+
 
 def back_link(url: str | None) -> str:
     """The first line of a report: a link to the run's progress page (nothing without its address)."""
@@ -62,8 +90,8 @@ def model_name(model: str, effort: str = "") -> str:
     return f"{name} at effort {effort}" if effort else name
 
 
-def write_page(html: list[str], title: str, search: str, out_folder: Path, file_name: str, style: str = "",
-               scripts: str = "") -> Path:
+def write_page(html: list[str], title: str, search: str, out_folder: Path, file_name: str,
+               style: str = "") -> Path:
     """
     Write one self-contained page and return its path.
 
@@ -72,11 +100,11 @@ def write_page(html: list[str], title: str, search: str, out_folder: Path, file_
         title: The browser tab's title.
         search: One or two sentences on what the page holds, for search.
         out_folder, file_name: Where the page goes.
-        style, scripts: What this page needs besides the shared style and the charts' hover text.
+        style: What this page needs besides the shared style.
     """
     page = ("<!DOCTYPE html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
             f"<title>{title}</title><meta name='claude:search' content='{search}'>"
-            + PAGE_STYLE + style + "\n".join(html) + TOOLTIP_JS + scripts)
+            + PAGE_STYLE + style + "\n".join(html) + TOOLTIP_JS)
     out_file = Path(out_folder) / file_name
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(page, encoding="utf-8")

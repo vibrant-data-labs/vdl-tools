@@ -49,7 +49,7 @@ def extract(monkeypatch, tmp_path, earlier_extraction, fake_cache):
     """Run the step on {uid: (website, description)}, with ``stored`` = {request id: (text, answer)}."""
     def run(rows, stored, **kwargs):
         monkeypatch.setattr(extraction, "stored_website_texts",
-                            lambda sites, prompt, uri: {s: SITE_TEXTS[s] for s in sites if s in SITE_TEXTS})
+                            lambda sites, prompt: {s: SITE_TEXTS[s] for s in sites if s in SITE_TEXTS})
         monkeypatch.setattr(extraction, "open_session", nullcontext)
         stored = {request_id: (f"ORGANIZATION: {request_id.split('#')[0].title()}\n\n{text}", reply)
                   for request_id, (text, reply) in stored.items()}

@@ -8,9 +8,8 @@ Builds one text per website from pages that are already stored. It never scrapes
 - the shared overlay file: pages recovered later by re-scrapes, the Internet Archive or a browser.
 
 The text is part of the prompt cache's key, so a change to these rules means paying for the extraction
-again. Moved from oneearth/activity_extraction (scraped_text.py, cap_pages), which built the text of every
-extraction so far; it gives the same text. ``extraction.load_website_texts`` is a different reader: it
-scrapes what is missing and doesn't know the overlay.
+again. ``extraction.load_website_texts`` is a different reader: it scrapes what is missing and doesn't know
+the overlay.
 """
 
 import pandas as pd
@@ -179,9 +178,9 @@ def stored_pages(website: str, pages_of: dict[str, list], sites: dict[str, dict]
     return []
 
 
-def read_overlay(overlay_uri: str) -> dict[str, list[dict]]:
+def read_overlay() -> dict[str, list[dict]]:
     """The recovered pages, as site key -> list of {"source", "subpath", "text"}."""
-    overlay = pd.read_parquet(overlay_uri, columns=["url", "subpath", "text"])
+    overlay = pd.read_parquet(OVERLAY_URI, columns=["url", "subpath", "text"])
     overlay = overlay[overlay["text"].fillna("").str.strip() != ""]
     pages_of = {}
     for url, rows in overlay.groupby("url"):
@@ -203,14 +202,13 @@ def cut_to_size(pages: list[dict]) -> list[dict]:
     return kept
 
 
-def stored_website_texts(websites: list[str], prompt_text: str, overlay_uri: str = OVERLAY_URI) -> dict[str, str]:
+def stored_website_texts(websites: list[str], prompt_text: str) -> dict[str, str]:
     """
-    The text of each website from stored pages.
+    The text of each website from stored pages. Stops if the overlay can't be read: texts without it are thinner.
 
     Parameters:
         websites: Addresses. Blank ones are skipped.
         prompt_text: The extraction's instructions, which leave less room for the pages.
-        overlay_uri: The file of recovered pages. The run stops if it can't be read: texts without it are thinner.
 
     Returns:
         dict of website -> text, for the websites with any usable text.
@@ -218,7 +216,7 @@ def stored_website_texts(websites: list[str], prompt_text: str, overlay_uri: str
     websites = [website for website in dict.fromkeys(websites) if isinstance(website, str) and website.strip()]
     if not websites:
         return {}
-    overlay = read_overlay(overlay_uri)
+    overlay = read_overlay()
     keys = {key for website in websites for key in site_keys(website)}
     pages, sites = read_stored_pages(keys)
     pages["site_key"] = [owning_key(page_key, keys) for page_key in pages["page_key"]]

@@ -16,8 +16,6 @@ A run of 16,868 organizations cost about a cent. An update run makes its topics 
 
 Writes in the run's folder, under subject_topics/: quote.json, topics.parquet (one row per middle entry and subject) and
 run.json. Report 4 reads the first two.
-
-Moved from oneearth/jev/solutions/subject_topics.py.
 """
 
 import json

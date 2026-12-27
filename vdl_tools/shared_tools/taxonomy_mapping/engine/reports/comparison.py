@@ -6,8 +6,7 @@ Two mappings side by side
 - ``compare_with_earlier``   another mapping of the same organizations, such as the one a dashboard shows,
                              against this one: accuracy on the test sample, depth and coverage.
 
-``load_run`` reads what the reports need from a finished run. No paid calls. Moved from
-oneearth/jev/solutions/quality_report.py.
+``load_run`` reads what the reports need from a finished run. No paid calls.
 """
 
 from pathlib import Path
@@ -22,8 +21,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import (
     precision_recall,
     rates_by_level,
 )
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import html_table
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import day, month
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import day, html_table, month
 from vdl_tools.shared_tools.taxonomy_mapping.engine.run_record import read_record, read_table
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
 
@@ -59,9 +57,9 @@ def share_reaching(run: dict, matched: np.ndarray, settings: MappingSettings) ->
     return 100 * matched[:, run["columns"][settings.checked_level]].any(1).mean()
 
 
-def entries_reached(run: dict, matched: np.ndarray, at_least: int, settings: MappingSettings) -> int:
-    """How many checked-level entries have at least this many organizations."""
-    return int((matched[:, run["columns"][settings.checked_level]].sum(0) >= at_least).sum())
+def entries_with_10(run: dict, matched: np.ndarray, settings: MappingSettings) -> int:
+    """How many checked-level entries have 10 or more organizations."""
+    return int((matched[:, run["columns"][settings.checked_level]].sum(0) >= 10).sum())
 
 
 # ---------------------------------------------------------------------------
@@ -141,7 +139,7 @@ def compare_with_previous(run: dict, settings: MappingSettings) -> dict:
         *largest_first("Organizations missing from this run's data", missing)]
     return {"label": "Previous run", "bars": bars, "n_both": len(now),
             "reaching": share_reaching(run, previous["matched"], settings),
-            "entries_with_10": entries_reached(run, previous["matched"], 10, settings),
+            "entries_with_10": entries_with_10(run, previous["matched"], settings),
             "sentences": sentences, "detail": detail}
 
 
@@ -226,7 +224,7 @@ def compare_with_earlier(test: dict, run: dict, earlier: dict, settings: Mapping
             "bars": [(old_time, deepest_level(old_all, run, settings), run["funding"]),
                      (new_time, deepest_level(run["matched"], run, settings), run["funding"])],
             "reaching": share_reaching(run, old_all, settings),
-            "entries_with_10": entries_reached(run, old_all, 10, settings),
+            "entries_with_10": entries_with_10(run, old_all, settings),
             "description_recall": description_recall, "notes": notes}
 
 

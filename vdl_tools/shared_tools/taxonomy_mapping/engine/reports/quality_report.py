@@ -14,8 +14,7 @@ What the numbers are compared with depends on the run:
 - an update run: the previous run (its coverage and what changed). An update run labels nothing, so its accuracy
   is the last test's, computed from the run it was measured on.
 
-Reads a finished run and its labels. Every sentence is built from the run's own numbers. No paid calls. Moved
-from oneearth/jev/solutions/quality_report.py.
+Reads a finished run and its labels. Every sentence is built from the run's own numbers. No paid calls.
 """
 
 from pathlib import Path
@@ -35,7 +34,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.comparison import (
     OLD,
     compare_with_earlier,
     compare_with_previous,
-    entries_reached,
+    entries_with_10,
     load_run,
     share_reaching,
 )
@@ -68,31 +67,32 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import (
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     HEADLINE_STYLE,
     NOTICE_STYLE,
+    TEXT_MEANING,
     back_link,
     bullets,
+    day,
     html_table,
     model_name,
     more,
+    percent,
     svg,
     tiles,
     write_page,
+    written_by,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_charts import (
-    DEPTH_COLORS,
     REACH_BINS,
-    change_chart,
+    checker_chart,
+    depth_chart,
     group_scatter,
     kind_chart,
-    outcome_chart,
     reach_chart,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_headline import (
     accuracy_charts,
     accuracy_words,
     coverage_charts,
-    day,
     mistakes_overview,
-    percent,
     verdict,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.text_sources import match_rate_section
@@ -256,7 +256,7 @@ def depth_section(run: dict, settings: MappingSettings) -> list[str]:
         f"organization under two {top}s counts in both; its funding within a {top} is the share the export's funding "
         "split puts there). The number after each name is how many organizations it has. Hover over a bar for its "
         "numbers.</p>",
-        svg(outcome_chart(pd.concat(bars), DEPTH_COLORS, width=260, row_height=22))]
+        svg(depth_chart(pd.concat(bars)))]
 
 
 def reach_section(run: dict, settings: MappingSettings) -> list[str]:
@@ -442,7 +442,7 @@ def checker_section(test: dict, run: dict, checks: pd.DataFrame, jev_matched: np
         f"<p>Each dot is the change in percentage points from {JEV} to the mapping with the checker, measured "
         f"on the same organizations; the bar is its 95% range. {upper_words(settings)} move only because an accepted "
         f"{checked} brings its parents, or a {checked} the plain rule matched is no longer matched.</p>",
-        svg(change_chart(level_rates[level_rates["version"] == FULL], "What the checker adds")),
+        svg(checker_chart(level_rates[level_rates["version"] == FULL])),
         *disagreements(test, settings)]
 
 
@@ -529,9 +529,7 @@ def terms_box(n_test: int, labeller: str, checker: str, settings: MappingSetting
     """The words the page uses."""
     low, high = settings.check_band
     return (
-        "<div class='terms'><b>Words used on this page.</b> "
-        "<b>Text:</b> a line of work (one kind of work an organization does, extracted by an AI model from its "
-        "website or description) or an organization's short description. "
+        f"<div class='terms'><b>Words used on this page.</b> {TEXT_MEANING}"
         "<b>Jev:</b> a fast scoring model that gives, for each text and taxonomy entry, the probability (0 to 1) "
         "that the work fits the entry. "
         f"<b>Checker:</b> {checker}, part of the mapping: it reads the borderline {settings.checked_level}s, Jev "
@@ -572,7 +570,7 @@ def about_run(run: dict, test: dict, settings: MappingSettings) -> str:
 def headline_tiles(right: pd.Series, found: pd.Series, run: dict, compared: dict | None, settings: MappingSettings) -> str:
     """The four large numbers: right, found, organizations that reach the checked level, and entries in use."""
     checked = settings.checked_level
-    reaching, with_10 = share_reaching(run, run["matched"], settings), entries_reached(run, run["matched"], 10, settings)
+    reaching, with_10 = share_reaching(run, run["matched"], settings), entries_with_10(run, run["matched"], settings)
     n_entries = len(run["columns"][checked])
 
     def accuracy_below(row, measure):
@@ -685,7 +683,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
              [*top_entry_section(rates_by_top_entry(test, settings), settings), *text_kind_section(test, run, settings)]),
         more(f"Depth by {settings.top_level}, and how much of the taxonomy is used",
              [*depth_section(run, settings), *reach_section(run, settings)]),
-        more("How we read each mistake", mistakes_section(mistakes, "test sample", labeller, checker, settings))
+        more("How we read each mistake", mistakes_section(mistakes, labeller, checker, settings))
         if len(mistakes) else ""]
     if is_update and compared["detail"]:
         folds.append(more(f"Which organizations and {checked}s changed", compared["detail"]))
@@ -715,8 +713,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         *mistakes_overview(mistakes, mistake_groups(settings), settings),
         *cautions(compared, earlier, test["record"]["model"], settings),
         "<h2>More detail</h2>", *folds,
-        "<p class='sub' style='margin-top:28px'>Written by <code>quality_report.py</code> (vdl-tools) from stored "
-        "results; no new AI calls.</p>"]
+        written_by("quality_report.py")]
     search = ("Mapping quality report for mapping organizations to a taxonomy: four headline numbers, precision and "
               "recall per level against blind test labels, how deep organizations get, the main reasons for mistakes, "
               "and a comparison with the mapping before it. Detail opens on click.")

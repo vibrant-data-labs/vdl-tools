@@ -7,8 +7,8 @@ A text is one line of work from the activity extraction, or an organization's de
 - ``read_extraction`` reads a published extraction run.
 - ``build_inputs``    turns a table of organizations and that run into (orgs, units).
 
-Moved from oneearth/jev/solutions/oe_jev.py. The organizations come in as a table, so a run can keep
-its own list when the shared pool changes. No paid calls.
+The organizations come in as a table, so a run can keep its own list when the shared pool changes. No paid
+calls.
 """
 
 import numpy as np

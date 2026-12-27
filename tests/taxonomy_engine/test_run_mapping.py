@@ -171,10 +171,10 @@ def test_a_new_organization_joins_the_earlier_ones(update, tmp_path, earlier):
 def test_the_next_run_can_start_from_this_one(update, tmp_path, settings, workbook, monkeypatch):
     first = update({"a": "Plants oaks", "b": "Sells solar"})
     pool, extraction = organizations({"a": "Plants oaks", "b": "Sells solar"})
-    second = run_mapping.run_mapping(pool, "extraction 2", workbook, settings, tmp_path / "newer", tmp_path / "new",
-                                     run_name="new")
+    # a folder of the same name, because the evidence shows the run's name
+    second = run_mapping.run_mapping(pool, "extraction 2", workbook, settings, tmp_path / "later/new", tmp_path / "new")
     assert all(first[name].equals(second[name]) for name in first)
-    steps = json.loads((tmp_path / "newer/run.json").read_text())["steps"]
+    steps = json.loads((tmp_path / "later/new/run.json").read_text())["steps"]
     assert all(step["answers_from"]["cache"] == 0 for step in steps.values())
 
 

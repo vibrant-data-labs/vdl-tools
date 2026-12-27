@@ -90,8 +90,13 @@ def stop_if_method_changed(previous: dict, method: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Reading an earlier run
+# A run's files
 # ---------------------------------------------------------------------------
+
+def requests_table(requests: dict[str, str]) -> pd.DataFrame:
+    """Checker request fingerprints as a table: activity_id, request."""
+    return pd.DataFrame({UNIT_ID: list(requests), "request": list(requests.values())})
+
 
 def read_table(folder: Path, file_name: str, columns: list[str] | None = None) -> pd.DataFrame:
     """Read one of a run's tables; a file name with a * reads every such file, in name order."""
@@ -142,11 +147,6 @@ def read_previous_run(folder: Path, settings: MappingSettings) -> dict:
 # ---------------------------------------------------------------------------
 # A run made before there were records
 # ---------------------------------------------------------------------------
-
-def requests_table(requests: dict[str, str]) -> pd.DataFrame:
-    """Checker request fingerprints as a table: activity_id, request."""
-    return pd.DataFrame({UNIT_ID: list(requests), "request": list(requests.values())})
-
 
 def record_earlier_run(folder: Path, files: dict[str, str], question_sets: dict[str, dict[str, dict]],
                        taxonomy_file: Path | str, settings: MappingSettings, run_name: str, run_date: str,

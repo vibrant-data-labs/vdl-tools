@@ -10,9 +10,8 @@ The adopted rule has three zones on the checked level (One Earth and Drawdown: S
 
 The levels above are not checked. They match by the plain cutoff rule, or because an entry under them matched.
 
-Moved from oneearth/jev/solutions (rule_search.py and tuning_report.py). The rules work on one matrix of
-scores (texts x entries), because tuning tries many cutoffs on the same scores. To try other cutoffs, pass
-``dataclasses.replace(settings, check_band=...)``.
+The rules work on one matrix of scores (texts x entries), because tuning tries many cutoffs on the same scores.
+To try other cutoffs, pass ``dataclasses.replace(settings, check_band=...)``.
 """
 
 import numpy as np

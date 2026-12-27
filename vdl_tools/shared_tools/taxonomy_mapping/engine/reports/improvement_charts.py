@@ -4,8 +4,6 @@ Charts of Report 4
 
 - ``stop_chart``     where organizations' work stops, and why.
 - ``overlap_chart``  pairs of entries that match the same texts.
-
-Moved from oneearth/jev/solutions/improvement_report.py.
 """
 
 import json

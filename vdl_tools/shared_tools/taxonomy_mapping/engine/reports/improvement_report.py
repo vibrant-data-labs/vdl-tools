@@ -12,7 +12,7 @@ fast scoring model, scores too low. The detail opens on click and is built here:
 - the organizations to find better text for, also written as a list,
 - every entry Jev scores too low, definitions that are too narrow, and entries that overlap.
 
-No paid calls. Moved from oneearth/jev/solutions/improvement_report.py.
+No paid calls.
 """
 
 import json
@@ -46,6 +46,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     HEADLINE_STYLE,
     METHOD_OWNER,
     NOTICE_STYLE,
+    TEXT_MEANING,
     back_link,
     bullets,
     html_table,
@@ -53,6 +54,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
     more,
     svg,
     write_page,
+    written_by,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.stopped_work import (
     ANSWERS_BY_CLOSENESS,
@@ -543,14 +545,12 @@ def unfinished_notice(work: dict, settings: MappingSettings) -> str:
             "reasons, the topics and the lists for this. Finish the run, then build this report again.</div>")
 
 
-def terms_box(work: dict, test: dict, settings: MappingSettings) -> str:
+def terms_box(test: dict, settings: MappingSettings) -> str:
     """The words this page uses."""
     _, middle, checked = settings.levels
     low, high = settings.check_band
     return (
-        "<div class='terms'><b>Words used on this page.</b> "
-        "<b>Text:</b> a line of work (one kind of work an organization does, extracted by an AI model from its "
-        "website or description) or an organization's short description. "
+        f"<div class='terms'><b>Words used on this page.</b> {TEXT_MEANING}"
         "<b>Jev:</b> a fast scoring model that answers one yes-or-no question per taxonomy entry (written from its "
         "definition) and gives the probability of yes. "
         f"<b>Match:</b> the mapping assigns an entry to a text: for a {checked}, Jev {high:g} or more, or a yes from "
@@ -616,7 +616,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
                    "enough), so a 0 there says little." if unread else "")
     folds = [
         more("Words used here, and how these numbers were made", [
-            terms_box(work, test, settings),
+            terms_box(test, settings),
             f"<p>The three topics under each {middle} are the subjects of its specific work for which the checker named a "
             f"missing {checked} most often. The checker can only name one for work it has read.{unread_note} Matches are "
             f"counted as the rule made them, before the export moves stopped texts down to an entry their organization "
@@ -641,8 +641,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         *low_scores_section(low, settings),
         *cautions(sample, verdicts, tested, len(better_text), has_topics, settings),
         "<h2>More detail</h2>", *folds,
-        "<p class='sub' style='margin-top:28px'>Written by <code>improvement_report.py</code> (vdl-tools) from stored "
-        "results; no new AI calls.</p>"]
+        written_by("improvement_report.py")]
     search = ("Improvement suggestions report for mapping organizations to a taxonomy: five headline numbers, where specific "
               "work has no entry, entries that overlap, why work stops short, and entries scored too low, as horizontal "
               "bars. Detail opens on click.")

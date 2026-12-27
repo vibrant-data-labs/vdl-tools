@@ -21,7 +21,7 @@ def text_of(monkeypatch):
         monkeypatch.setattr(website_text, "read_stored_pages", lambda keys: (pages, sites))
         overlay = {"site.org": [{"source": "https://site.org", "subpath": path, "text": text}
                                 for path, text in recovered]}
-        monkeypatch.setattr(website_text, "read_overlay", lambda uri: overlay)
+        monkeypatch.setattr(website_text, "read_overlay", lambda: overlay)
         return website_text.stored_website_texts([website, None, ""], "Extract.").get(website)
 
     return build

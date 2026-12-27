@@ -11,7 +11,7 @@ Turn scores and checker answers into one mapping per organization
 4. Roll the texts up to organizations and split each organization's funding across its paths.
 5. Shape the export files, and the files the dashboard reads.
 
-Moved from oneearth/jev/solutions/export_full.py. The tables, by their names in ``settings.export_files``:
+The tables, by their names in ``settings.export_files``:
 
 - ``funding``: one row per (organization, path), with the share of the organization's funding.
 - ``paths``: the same paths, with the best Jev score and the number of texts behind each.

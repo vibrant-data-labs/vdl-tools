@@ -9,8 +9,6 @@ The charts are plain HTML bars and dots, so they fit any screen. Percentages are
 of them have a range of several points; the folded sections below keep a decimal.
 """
 
-from datetime import date
-
 import pandas as pd
 
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import (
@@ -20,34 +18,26 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import (
     pick,
     shares,
 )
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import bar_row, key, stacked_bar
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.page_style import (
+    BLUE,
+    DARK_INK,
+    WHITE_INK,
+    bar_row,
+    key,
+    percent,
+    stacked_bar,
+)
 from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.quality_charts import DEPTH_COLORS
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
 
-OLD_COLOR, NEW_COLOR = "#777", "#2a78d6"
-WRONG_COLOR, MISSED_COLOR = "#eb6834", "#2a78d6"
+OLD_COLOR, NEW_COLOR = "#777", BLUE
+WRONG_COLOR, MISSED_COLOR = "#eb6834", BLUE
 N_REASONS = 3              # reasons for mistakes with a bar of their own; the others share one
 
 
 # ---------------------------------------------------------------------------
 # Words
 # ---------------------------------------------------------------------------
-
-def day(iso_date: str) -> str:
-    """'2026-12-16' as '16 December 2026'."""
-    d = date.fromisoformat(iso_date)
-    return f"{d.day} {d:%B %Y}"
-
-
-def month(iso_date: str) -> str:
-    """'2026-12-16' as 'December'."""
-    return f"{date.fromisoformat(iso_date):%B}"
-
-
-def percent(value: float) -> str:
-    """A whole percentage; a dash when there was nothing to measure."""
-    return "–" if pd.isna(value) else f"{value:.0f}%"
-
 
 def verdict(row: pd.Series) -> str:
     """Whether one row of ``measures.rates`` moved by more than chance: its paired change's range excludes zero."""
@@ -152,7 +142,7 @@ def coverage_charts(bars: list[tuple[str, pd.Series, pd.Series]], outcomes: list
             table = table[table["weight"] == weight]
             parts = [(f"{name}: {r.outcome}, {100 * r.share:.1f}%", 100 * r.share,
                       percent(100 * r.share) if r.share >= 0.05 else "", colors[r.outcome],
-                      "#fff" if r.outcome == outcomes[0] else "#1d2330") for r in table.itertuples()]
+                      WHITE_INK if r.outcome == outcomes[0] else DARK_INK) for r in table.itertuples()]
             html.append(f"<div class='row wide'><span>{name}</span>{stacked_bar(parts)}</div>")
         html.append("</div>")
     return html + ["</div>"]
@@ -192,7 +182,7 @@ def mistakes_overview(mistakes: pd.DataFrame, groups: pd.DataFrame, settings: Ma
     html = [f"<h2>{heading}</h2>", f"<p>The test found {n_wrong} wrong and {n_missed} missed {checked} matches.</p>",
             key([("Wrong match", WRONG_COLOR, ""), ("Missed match", MISSED_COLOR, "")])]
     for name, below, wrong, missed in rows:
-        parts = [(f"{wrong} wrong", 100 * wrong / longest, str(wrong), WRONG_COLOR, "#1d2330"),
-                 (f"{missed} missed", 100 * missed / longest, str(missed), MISSED_COLOR, "#fff")]
+        parts = [(f"{wrong} wrong", 100 * wrong / longest, str(wrong), WRONG_COLOR, DARK_INK),
+                 (f"{missed} missed", 100 * missed / longest, str(missed), MISSED_COLOR, WHITE_INK)]
         html.append(bar_row(name, below, parts))
     return html
