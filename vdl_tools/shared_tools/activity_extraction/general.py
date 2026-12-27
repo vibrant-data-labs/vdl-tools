@@ -46,7 +46,7 @@ or the where), plus a little metadata for diagnosing poor matches. Categories su
 
 Changing the prompt changes its cache identity, so every organization is extracted again
 under v2, and the mapping text built from it changes too (see ``STATE_FIELDS_V2`` in
-``taxonomy_mapping/activity_jev/activities.py``).
+``taxonomy_mapping/engine/inputs.py``).
 """
 
 from __future__ import annotations

@@ -134,6 +134,31 @@ Notes on the diagram:
   worth it is an open question: VIB-303.
 - **Choose the rule** is free on stored scores, but trying the checker on every pair the
   labeller read is a small paid step.
+- **The roll-up is tested, not assumed** (Eric, 2026-12-27). Today an organization gets every
+  match from any of its lines of work or its description (the "union"). The alternative, "core
+  first", uses the matches of its core lines of work; if there are none, those of its core and
+  secondary lines; if there are still none, those of all its lines. Each improve run compares the
+  two on the same labelled sample: precision and recall at each level, with ranges, and how deep the
+  matches go. On all organizations it compares coverage (how many are matched, and their
+  funding) and depth. It is free, because it uses stored scores, answers and labels.
+  It asks two questions (Eric, 2026-12-27): is the match true, and is it central to the
+  organization? The first uses the labels of the test sample. The second needs a small new set
+  of labels, because today's labels count an entry as right when any one text supports it, which
+  favors the union.
+  First result, on the runs of December 2026, for whether matches are true: core first is slightly
+  more precise and finds clearly fewer. Solution precision goes from 93.1% to 94.8% (Drawdown) and
+  88.8% to 89.2% (One Earth, could be chance); recall goes from 79.7% to 64.9% and 76.0% to 60.7%.
+  Most of the Solution matches it drops are right: 63 of 73, and 127 of 146. As many
+  organizations are matched, but fewer reach a Solution (49.2% to 44.6%, and 71.8% to 68.6%). The
+  description counts with the core lines here; counting it later loses more. The union stays
+  for now. The "central" labels, and the choice between the two, are part of phase C (Eric,
+  2026-12-27); the design is in VIB-293.
+  Earlier tests disagree, depending on who judged. An LLM judge that read the whole
+  organization agreed more with core first on Drawdown (517 of 600 verdicts against 500, Rich's
+  test in October), and barely on One Earth (525 against 519, within noise). Blind labels of 500
+  Drawdown organizations, which ask whether the entry is true, gave the union Solution recall
+  +9 points (range +5 to +13) and precision -8 (-13 to -3). Details: drawdown `jev/DECISIONS.md`
+  and oneearth `jev/activities/README.md`.
 - **Children in a parent's question is an explicit choice in every run** (VIB-305). Each
   level's children can be left out of the parent's question, listed as examples that widen
   it, or listed as the complete list that limits it. Jev, the labeller and the checker must
@@ -156,6 +181,7 @@ Notes on the diagram:
 | Map | One entry point for a pipeline | engine: `run_mapping.py`, `run_record.py` | VIB-296 |
 | All | Quote-and-cap guard on every paid step | engine: `paid_steps.py` | VIB-295 |
 | Tune | Samples, labellers, rule search | `core_labeller.py`, `sub_term_labeller.py` / `activity_labeller.py`, `rule_search.py` | VIB-293 |
+| Tune | Roll-up: every line of work, or core first | none yet; "core first" is in `activity_jev/activities.py`, in vdl-tools' git history at `67823a7` | VIB-293 |
 | Tune | Taxonomy review | `taxonomy_review_inputs.py`, `_findings.py`, `_report.py` | VIB-203 |
 | Tune | Carry forward earlier labels | none yet (method Part C, untested) | VIB-302 |
 | Tune | Children in a parent's question, as a setting | engine setting `children_in_question`; Drawdown's test is `activity_examples_test.py`, in its git history | VIB-305 |
@@ -228,7 +254,8 @@ is phase C with nothing to carry forward.
 **Where this came from.** Three Linear projects covered this work: "General JEV taxonomy
 mapping" (P-VIB-3, October), "Shared Jev + checker mapping engine in vdl-tools" (P-VIB-14)
 and "Shared taxonomy-mapping reports" (P-VIB-13). They were merged into P-VIB-14 on
-2026-12-21. Its duplicates were closed, and the October engine was superseded (VIB-288).
+2026-12-21. Its duplicates were closed, and the October engine was superseded and deleted (VIB-288; its code is in
+vdl-tools' git history at `67823a7`).
 Scrape-enrich pipeline issues moved to their own backlog (P-VIB-15). Some issue
 descriptions still use the old short names (S1 to S11, Q1, Q2); the project's description
 maps them to issue numbers.
@@ -238,5 +265,7 @@ maps them to issue numbers.
 - **Carry earlier labels forward** in an improve run, after testing that untouched answers
   stay the same: VIB-302 (phase C).
 - **When to use a deep pass, and under which parents:** VIB-303 (phase C).
+- **Which lines of work place an organization:** the roll-up test is part of VIB-293, and how much
+  "minor" lines count is VIB-281 (phase C).
 - **What a parent's children mean in its question,** asked again in every improve run:
   VIB-305 (phase C).

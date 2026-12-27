@@ -10,10 +10,7 @@ from vdl_tools.shared_tools.activity_extraction.general import (
     GeneralActivityProfileV2,
 )
 from vdl_tools.shared_tools.activity_extraction.pipeline import extract_frame
-from vdl_tools.shared_tools.taxonomy_mapping.activity_jev.activities import (
-    STATE_FIELDS_V2,
-    build_activity_subjects,
-)
+from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import unit_state
 from vdl_tools.shared_tools.tools.unique_ids import create_deterministic_sha256
 
 # v1's text is the cache identity of every existing extraction: it must not change.
@@ -82,7 +79,7 @@ def test_v2_extraction_feeds_subject_into_the_jev_text(use_extraction, organizat
     acts = result.activities
     assert {"subject", "specificity", "who_it_serves"} <= set(acts)
     assert "sector" not in acts
-    state = build_activity_subjects(acts, state_fields=STATE_FIELDS_V2).state.iloc[0]
+    state = unit_state(acts.iloc[0])
     assert "Subject: battery storage" in state
     assert "Who it serves: utilities" in state
     assert state.endswith("Geography: not stated")
