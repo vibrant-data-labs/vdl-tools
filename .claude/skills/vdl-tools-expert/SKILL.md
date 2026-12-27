@@ -121,6 +121,27 @@ so they are re-requested. Activity extraction (`run_extraction_prompt`) passes
 `max_errors=3` since the VIB-301 cleanup (December 2026), so its reruns retry a failed
 organization until it has failed 3 times.
 
+**Reusing a `given_id` with a different text replaces the stored answer** (found 2026-12-25). A lookup does check
+the text (`text_id`, a hash of it), so a changed text never gets an old answer. But only one answer is kept per
+prompt, `given_id`, model and request options, so the new text's answer overwrites the old one. Two real cases:
+
+- One Earth's `subterm_low` checker test (2026-12-18) used the full run's ids with other Solutions listed, and
+  replaced all 477 full-run answers they had in common. Only the run's own `checks.parquet` still has them.
+- The December activity extraction sent some organizations their website and then their description under the same
+  uid. None of the 52 website answers is left.
+
+So give every test its own id prefix, give an organization's second text its own id (the mapping engine uses
+`<uid>#description`), and when rebuilding a run read its stored files before the cache.
+
+**For a new paid step, use `taxonomy_mapping/engine/paid_steps.py`** (`run_paid_step`, December 2026)
+instead of writing the quote and cap again. It quotes only unanswered requests, checks the real cost
+against the cap between batches, counts what earlier tries spent, and lists calls with no answer. Give
+each run its own folder, because the spending record in it counts toward the cap.
+
+For the website text an extraction reads, use `activity_extraction/website_text.py` (`stored_website_texts`):
+stored pages plus the shared overlay, no scraping, the same text the December extraction used.
+`extraction.load_website_texts` scrapes what is missing and ignores the overlay, so its text differs.
+
 Activity extraction is a sharp case (2026-12-12). Any edit to an extraction prompt's
 text or schema re-extracts every organization, and the new activity wording no longer
 matches existing Jev scores, labels or checker answers. That is why

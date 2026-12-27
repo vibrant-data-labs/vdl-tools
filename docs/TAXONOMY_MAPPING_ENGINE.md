@@ -1,6 +1,8 @@
 # Taxonomy mapping engine: the steps of one run
 
-A plan, not yet code (draft, 2026-12-21). It shows how one shared Jev + checker engine in
+The plan (drafted 2026-12-21). Phase A is built (2026-12-26); its steps are listed under
+[Build phases](#build-phases-linear-project-p-vib-14-regrouped-2026-12-21). The design note for the code is
+[TAXONOMY_MAPPING_ENGINE_DESIGN.md](TAXONOMY_MAPPING_ENGINE_DESIGN.md) (VIB-290). It shows how one shared Jev + checker engine in
 vdl-tools would run a taxonomy mapping for any project (Drawdown, One Earth, Climate
 Landscape, a new taxonomy), and how the three Linear plans for it fit into one project.
 
@@ -29,7 +31,7 @@ suggestions), which feeds the next run.
 
 ## The steps
 
-Orange boxes make paid calls; each one prints a quote and stops above an approved cap. Blue
+Orange boxes make paid calls; each one prints a quote, runs by itself under $1, and otherwise needs an approved cap. Blue
 boxes are free (no calls). Diamonds are the project lead's decisions. Green boxes are the
 reports.
 
@@ -141,28 +143,30 @@ Notes on the diagram:
   gain, so its next improve run re-tests them like with like.
 - **Assess in an update run.** The method has not changed, so the test-sample precision and
   recall are the same as the last tuned run. What can change is coverage, depth and funding on
-  all organizations, which the standard comparison shows. Whether an update run should also
-  label a small spot-check of the new organizations is an open decision: VIB-304.
+  all organizations, which the standard comparison shows. It labels nothing
+  new (decided 2026-12-26, VIB-304).
 
 ## Where each step's code comes from
 
-| Block | Step | Code today | Planned issue |
+| Block | Step | Code | Issue |
 | -- | -- | -- | -- |
-| Map | Inputs, taxonomy loading, Jev full pass and deep pass | `oe_jev.py`, `jev_drawdown.py`, `build_inputs.py`, `score_step1.py`, `score_step2.py` | VIB-291 |
-| Map | When to use a deep pass, and under which parents | `score_step2.py` (matched parents only) | VIB-303 |
-| Map | Band checker, match rule, roll-up, export | `band_checker.py`, `export_full.py` | VIB-292 |
-| Map | One entry point for a pipeline | none yet | VIB-296 |
-| All | Quote-and-cap guard on every paid step | repeated in every paid script | VIB-295 |
+| Map | Inputs, taxonomy loading, Jev full pass and deep pass | engine: `inputs.py`, `extraction.py`, `taxonomy.py`, `jev_scoring.py` | VIB-291 |
+| Map | When to use a deep pass, and under which parents | engine setting `deep_pass_from` (One Earth: parents Jev scored 0.1 or more; Drawdown: matched parents only) | VIB-303 |
+| Map | Band checker, match rule, roll-up, export | engine: `band_checker.py`, `match_rules.py`, `export.py` | VIB-292 |
+| Map | One entry point for a pipeline | engine: `run_mapping.py`, `run_record.py` | VIB-296 |
+| All | Quote-and-cap guard on every paid step | engine: `paid_steps.py` | VIB-295 |
 | Tune | Samples, labellers, rule search | `core_labeller.py`, `sub_term_labeller.py` / `activity_labeller.py`, `rule_search.py` | VIB-293 |
 | Tune | Taxonomy review | `taxonomy_review_inputs.py`, `_findings.py`, `_report.py` | VIB-203 |
 | Tune | Carry forward earlier labels | none yet (method Part C, untested) | VIB-302 |
-| Tune | Children in a parent's question, as a setting | per project today (`oe_jev.EXAMPLES_SENTENCE`; Drawdown `activity_examples_test.py`) | VIB-305 |
-| Assess | Reports 1, 3 and 4, progress page, page style | `inputs_report.py`, `quality_report.py`, `improvement_report.py`, `overview_page.py`, `page_style.py` | VIB-294 |
+| Tune | Children in a parent's question, as a setting | engine setting `children_in_question`; Drawdown's test is `activity_examples_test.py` | VIB-305 |
+| Assess | Reports 1, 3 and 4, progress page, page style | engine: `reports/` | VIB-294 |
 | Tune | Reports 0 and 2 | `taxonomy_review_report.py`, `tuning_report.py` | VIB-307 |
-| Assess | Standard comparison and dashboard check | Report 3 dashboard sections; `drawdown/jev/dashboard_snapshot.py` | VIB-286 |
+| Assess | Standard comparison and dashboard check | engine: `reports/comparison.py`. The dashboard check is still `drawdown/jev/dashboard_snapshot.py` | VIB-286 |
 
-File names are One Earth's (`oneearth/jev/solutions/`); Drawdown's copies in `drawdown/jev/`
-have the same roles.
+"Engine" is `vdl_tools/shared_tools/taxonomy_mapping/engine/`. The Tune scripts are One Earth's
+(`oneearth/jev/solutions/`). Drawdown still runs its own copies of every step, in `drawdown/jev/`. One Earth's old Map and
+Assess scripts are in its git history at commit `4b80edc`. The tests that chose the checker's band were in one of them
+(`band_checker.py`), so phase C (VIB-293) has to take those from that commit.
 
 ## Build phases (Linear project P-VIB-14, regrouped 2026-12-21)
 
@@ -171,11 +175,39 @@ checked by running it, not by ticking off ported files.
 
 | Phase | Done when | Issues |
 | -- | -- | -- |
-| **A. Update run works, on One Earth** | An update run with no new organizations rebuilds One Earth's 16 Dec export and Report 3 from vdl-tools with no differences. Report 3 includes the comparison with the previous run. | VIB-301 (PR #273 cleanup), VIB-290 (design note), VIB-295 (quote-and-cap guard), VIB-291 (inputs, full pass, deep pass as is), VIB-292 (checker, export), VIB-296 (run entry point), VIB-286 (standard comparison), VIB-294 (Reports 1, 3, 4), VIB-297 (One Earth onto the engine), VIB-304 (assessment in an update run) |
-| **B. Drawdown on the same engine** | Drawdown's 14 Dec export and Report 3 rebuild exactly, and both repos' own copies are deleted | VIB-306 (Drawdown onto the engine), VIB-284 (fresh-eye review of the reports) |
+| **A. Update run works, on One Earth** | An update run with no new organizations rebuilds One Earth's 16 Dec export from vdl-tools with no differences, and Report 3 with the same numbers (its layout is new). Report 3 includes the comparison with the previous run. | VIB-301 (PR #273 cleanup), VIB-290 (design note), VIB-295 (quote-and-cap guard), VIB-291 (inputs, full pass, deep pass as is), VIB-292 (checker, export), VIB-296 (run entry point), VIB-286 (standard comparison), VIB-294 (Reports 1, 3, 4), VIB-297 (One Earth onto the engine), VIB-304 (assessment in an update run) |
+| **B. Drawdown on the same engine** | Drawdown's 14 Dec export rebuilds exactly, Report 3 has the same numbers, and both repos' own copies are deleted | VIB-306 (Drawdown onto the engine), VIB-284 (fresh-eye review of the reports) |
 | **C. Improve-and-re-tune run works** | An improve run reviews the taxonomy, reuses earlier scores and labels where nothing changed, asks each method choice again, re-tunes, tests once, and ends in the same assessment | VIB-293 (tuning toolkit), VIB-302 (carry labels forward), VIB-203 (taxonomy review), VIB-307 (Reports 0 and 2), VIB-303 (deep-pass strategy), VIB-280 (checker for the deepest level), VIB-281 ("minor" lines of work), VIB-305 (children in a parent's question) |
 | **D. Climate Landscape switches over** | Climate Landscape maps new organizations through the engine, against an agreed bar, and the LLM walk is removed | VIB-289 (the bar), VIB-298 (side-by-side run), VIB-299 (switch-over) |
 | **E. Skill and docs** | A new project can set up a mapping from the skill and a settings file alone | VIB-300 (skill moves to vdl-tools), VIB-231 with VIB-227 to VIB-230 (guidance for new projects), VIB-212 (how lessons get back into the skill) |
+
+**The steps of phase A.** Each one ends with a check against One Earth's stored 16 December run. The checks
+and their results are in the [design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#what-was-checked).
+
+| Step | Issue | Status (2026-12-26) |
+| -- | -- | -- |
+| 1. Quote-and-cap helper | VIB-295 | built |
+| 2. Settings, taxonomy and inputs | VIB-291 | built |
+| 3. Match rule and export | VIB-292 | built |
+| 4. Jev passes and band checker | VIB-291, VIB-292 | built |
+| 5. Entry point and run record | VIB-296 | built |
+| 6. Reports 1, 3 and 4, with the comparison | VIB-294, VIB-286 | built |
+| 6a. Page style and Report 1 (inputs) | VIB-294 | built |
+| 6b. Report 3 (mapping quality), with the dashboard comparison | VIB-294, VIB-286 | built |
+| 6c. The comparison with the previous run, in Report 3 | VIB-286 | built |
+| 6d. Topics and Report 4 (improvement suggestions) | VIB-294 | built |
+| 6e. Progress page | VIB-294 | built |
+| 6f. Report 3's simpler layout: headline numbers first, detail on click | VIB-284 | built |
+| 6g. Report 4's simpler layout: headline numbers first, detail on click | VIB-284 | built |
+| 6h. Report 1's simpler layout: headline numbers first, detail on click | VIB-284 | built |
+| 6i. Report 1 covers inputs only and can run before the mapping; costs and match rates move to Report 3 | VIB-284 | built |
+| 7. One Earth switches over and its own copies are deleted | VIB-297 | built |
+| 7a. One Earth's settings and checker instructions, in the engine's form | VIB-297 | built |
+| 7b. The 16 December run gets its run record, its costs and a fixed copy of the dashboard's mapping | VIB-297 | built |
+| 7c. Two short scripts: one for an update run, one for the reports | VIB-297 | built |
+| 7d. The tuning scripts stop using the files that will be deleted | VIB-297 | built |
+| 7e. Everything rebuilt from oneearth and compared; then the copies are deleted | VIB-297 | built |
+| 7f. README, decision log and progress page updated | VIB-297 | built |
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy
 is phase C with nothing to carry forward.
@@ -195,5 +227,3 @@ maps them to issue numbers.
 - **When to use a deep pass, and under which parents:** VIB-303 (phase C).
 - **What a parent's children mean in its question,** asked again in every improve run:
   VIB-305 (phase C).
-- **What the assessment shows in an update run:** VIB-304 (phase A).
-- **The run record and its pointer to the previous run:** VIB-290 and VIB-296 (phase A).

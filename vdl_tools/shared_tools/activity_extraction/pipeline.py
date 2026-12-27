@@ -131,9 +131,25 @@ def extract_frame(
         by_url = load_website_texts([o.url for o in orgs if o.url])
         website_texts = {o.uid: by_url[o.url] for o in orgs if o.url in by_url}
     inputs, meta = build_inputs(orgs, prompt, website_texts)
-    texts = dict(inputs)
     logger.info("Extracting %d usable organization profiles through the shared prompt cache", len(inputs))
     profiles = run_extraction_prompt(inputs, prompt, max_workers=max_workers)
+    result = build_result(orgs, inputs, meta, profiles, run_id=run_id, prompt=prompt)
+    logger.info("Activity extraction complete in %.1fs: %d activities; statuses=%s", perf_counter() - started, len(result.activities), result.lineage["status_counts"])
+    return result
+
+
+def build_result(orgs, inputs, meta, profiles, *, run_id: str, prompt) -> ExtractionResult:
+    """
+    Turn the model's profiles into the tables of a run, with a row for every organization, answered or not.
+
+    Parameters:
+        orgs: The organizations, as a list of OrgInput.
+        inputs, meta: From build_inputs.
+        profiles: organization ID -> its parsed profile. A missing one is recorded as "request_failed".
+        run_id: Label of this extraction run; mixed into every activity_id.
+        prompt: The ExtractionPrompt that was used.
+    """
+    texts = dict(inputs)
     # one row per organization whatever happened, and one row per extracted activity
     org_rows, activity_rows = [], []
     for org in orgs:
@@ -212,5 +228,4 @@ def extract_frame(
         "n_activities": len(activities),
         "status_counts": org_frame.extraction_status.value_counts().to_dict(),
     }
-    logger.info("Activity extraction complete in %.1fs: %d activities; statuses=%s", perf_counter() - started, len(activities), lineage["status_counts"])
     return ExtractionResult(org_frame, activities, lineage)
