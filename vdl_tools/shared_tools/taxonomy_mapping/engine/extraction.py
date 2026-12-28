@@ -4,7 +4,7 @@ Extract the lines of work of new organizations
 
 An update run starts from the extraction of the run before it. This step reads the organizations that are
 in neither, adds their lines of work, and saves the combined extraction in the run's folder, for the next
-run to start from.
+run to start from. A project's first extraction starts from none.
 
 1. Each organization's website text goes to the model. One without any stored website text sends its description.
 2. A website that gave no lines of work, or shows another organization, is replaced by the description.
@@ -179,8 +179,8 @@ def extraction_tables(texts: pd.DataFrame, profiles: dict, run_id: str) -> Extra
     return result
 
 
-def extract_new_organizations(new_orgs: pd.DataFrame, extraction_uri: str,
-                              earlier: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame], folder: Path,
+def extract_new_organizations(new_orgs: pd.DataFrame, extraction_uri: str | None,
+                              earlier: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame] | None, folder: Path,
                               cap_usd: float | None = None, run: bool = False,
                               website_exclusions: Path | None = None) -> dict | None:
     """
@@ -188,8 +188,8 @@ def extract_new_organizations(new_orgs: pd.DataFrame, extraction_uri: str,
 
     Parameters:
         new_orgs: The organizations to read, with uid, Organization, Website and Description.
-        extraction_uri: The extraction to add them to.
-        earlier: Its tables, from inputs.read_extraction.
+        extraction_uri: The extraction to add them to; None for a project's first extraction.
+        earlier: Its tables, from inputs.read_extraction; None for a first extraction.
         folder: This run's own folder. The result goes to its "extraction" folder, laid out like a published one.
         cap_usd: The most this step may cost, both passes together, as approved.
         run: False makes no calls.
@@ -199,7 +199,8 @@ def extract_new_organizations(new_orgs: pd.DataFrame, extraction_uri: str,
         What was read and paid, also saved as extraction/run.json; None when there are calls to pay for and run
         is False.
     """
-    stop_if_other_prompt(extraction_uri)
+    if extraction_uri is not None:
+        stop_if_other_prompt(extraction_uri)
     texts = first_texts(new_orgs, website_exclusions)
     sent = texts[texts["source"] != "none"].assign(request_id=lambda t: t["uid"])
     with open_session() as session:
@@ -225,21 +226,22 @@ def extract_new_organizations(new_orgs: pd.DataFrame, extraction_uri: str,
     fallback_profiles = {request_id.removesuffix(FALLBACK_SUFFIX): profile
                          for request_id, profile in read_profiles(step).items() if request_id.endswith(FALLBACK_SUFFIX)}
 
-    # the new rows, after the earlier ones
+    # the new rows, after the earlier ones; a first extraction has no earlier rows
+    earlier_tables = [[], [], []] if earlier is None else [[table] for table in earlier]
     parts = [extraction_tables(sent, first_profiles, folder.name)]
     if len(fallback):
         parts.append(extraction_tables(fallback, fallback_profiles, f"{folder.name}_fallback"))
-    organizations = pd.concat([earlier[0], *[part.organizations for part in parts]], ignore_index=True)
-    activities = pd.concat([earlier[1], *[part.activities for part in parts if len(part.activities)]],
-                           ignore_index=True)
+    organizations = pd.concat(earlier_tables[0] + [part.organizations for part in parts], ignore_index=True)
+    activity_tables = earlier_tables[1] + [part.activities for part in parts if len(part.activities)]
+    activities = pd.concat(activity_tables or [parts[0].activities], ignore_index=True)
     # an organization with nothing to send gets a row here, so this run doesn't try it again
     new_sent = pd.concat([texts, fallback.drop(columns="request_id")], ignore_index=True)
     new_sent["text"] = new_sent["text"].str[:MAX_PROMPT_CHARS]
-    texts_sent = pd.concat([earlier[2], new_sent], ignore_index=True)
+    texts_sent = pd.concat(earlier_tables[2] + [new_sent], ignore_index=True)
 
     paid = step["record"]
     summary = {
-        "run_date": date.today().isoformat(), "added_to": str(extraction_uri), "model": PROMPT.model,
+        "run_date": date.today().isoformat(), "added_to": None if extraction_uri is None else str(extraction_uri), "model": PROMPT.model,
         "prompt_name": PROMPT.prompt_name, "organizations_added": len(new_orgs),
         "text_sent": texts["source"].value_counts().to_dict(), "description_fallback": len(fallback),
         "lines_of_work_added": sum(len(part.activities) for part in parts),
