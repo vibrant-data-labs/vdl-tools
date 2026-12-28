@@ -46,7 +46,9 @@ a stranger's text out of the website summaries (D18, VIB-236). The plain prompts
 are unchanged, so their cached answers stay valid.
 """
 
+import difflib
 import re
+import unicodedata
 from typing import Literal
 
 import pandas as pd
@@ -348,7 +350,8 @@ def pick_display_names(
     return pd.DataFrame(rows, columns=[id_col, *answer_format.model_fields])
 
 
-NAME_KEY_DROP_RE = re.compile(r"\b(inc|incorporated|llc|ltd|nfp|corp|the)\b")
+KEY_DROPPED_WORDS = frozenset({"inc", "incorporated", "llc", "ltd", "nfp", "corp", "the"})
+NAME_KEY_DROP_RE = re.compile(r"\b(" + "|".join(sorted(KEY_DROPPED_WORDS)) + r")\b")
 # A suffix filed without its space ("COLUMBUSINC").
 GLUED_SUFFIX_RE = re.compile(r"(?<=[a-z0-9]{3})(inc|llc)$")
 TRAILING_PARENS_RE = re.compile(r"\s*\([^)]*\)\s*$")
@@ -357,6 +360,11 @@ GENERIC_WORDS = frozenset({
     "the", "of", "and", "for", "a", "in", "inc", "llc", "ltd", "corp", "incorporated",
     "foundation", "association", "center", "school", "schools", "fund", "trust", "charitable",
 })  # fmt: skip
+
+
+def fold_accents(text):
+    """``text`` without accents: ``Mālama`` -> ``Malama``, so a name the website spells with them matches its filing."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
 
 def name_key(name):
@@ -374,7 +382,7 @@ def name_key(name):
     str
         Lowercase letters and digits only.
     """
-    name = str(name).lower().replace("&", " and ")
+    name = fold_accents(str(name)).lower().replace("&", " and ")
     return GLUED_SUFFIX_RE.sub("", re.sub(r"[^a-z0-9]", "", NAME_KEY_DROP_RE.sub("", name)))
 
 
@@ -601,3 +609,157 @@ def pick_names(
     owners = pd.concat([pd.Series("own", index=rows.loc[~moved & own.notna(), id_col]), asked.dropna()])
     logger.info("Site owners: %d websites end up on another domain and were asked; %s", int(moved.sum()), owners.value_counts().to_dict())
     return pd.DataFrame({"display_name": names, "site_owner": owners})
+
+
+APOSTROPHES_RE = re.compile("['\u2019`\u02bb\u02bc]")  # and the Hawaiian okina
+
+
+def _plain_words(name):
+    return re.findall(r"[a-z0-9]+", APOSTROPHES_RE.sub("", fold_accents(str(name)).lower()))
+
+
+def _letters(name):
+    return re.sub(r"[^a-z0-9]", "", fold_accents(str(name)).lower())
+
+
+def _is_subsequence(short, long):
+    letters = iter(long)
+    return all(c in letters for c in short)
+
+
+def misspells_filed_name(filed, answer):
+    """Whether ``answer`` misspells a word of the filed name, a slip rather than a choice.
+
+    A filed word is misspelled when the answer lacks it but has a word one or two letters short of it
+    (``MAINE-WABANAKI`` -> ``Wabanki``, ``NA MAKA`` -> ``N Maka``: the model drops a letter it would write with an
+    accent) or with its letters swapped (``RESTIGOUCHE`` -> ``Restiguoche``). Not slips: a word completed
+    (``ASSOCIATIO`` -> ``Association``), punctuated (``FISHERMENS`` -> ``Fishermen's``, ``SAVENATUREORG`` ->
+    ``SaveNature.Org``), made singular, dropped, or replaced by another name.
+
+    Parameters
+    ----------
+    filed : str
+        The filed name.
+    answer : str
+        The model's name.
+
+    Returns
+    -------
+    bool
+    """
+    letters = _letters(answer)
+    if name_key(filed) == name_key(answer):
+        return False
+    filed_words = [GLUED_SUFFIX_RE.sub("", w) for w in _plain_words(filed)]
+    answer_words = _plain_words(answer)
+    new_words = [a for a in answer_words if a not in filed_words]
+    for w in filed_words:
+        present = w in answer_words or any(a.startswith(w) for a in answer_words) or (len(w) >= 4 and w in letters)
+        if len(w) < 2 or w in KEY_DROPPED_WORDS or present:
+            continue
+        for a in new_words:
+            if w.endswith("s") and a in (w[:-1], w[:-2]):  # a plural made singular
+                continue
+            if (0 < len(w) - len(a) <= 2 and _is_subsequence(a, w)) or (
+                    min(len(w), len(a)) >= 4 and difflib.SequenceMatcher(None, w, a).ratio() >= 0.85):
+                return True
+    return False
+
+
+def same_words(filed, answer):
+    """Whether ``answer`` is ``filed`` with only its casing, punctuation and legal suffix changed."""
+    return name_key(drop_legal_suffix(str(answer))) == name_key(drop_legal_suffix(str(filed)))
+
+
+# --- the wrapper projects call (D6, VIB-248) ----------------------------------
+# Cost per organization measured on 190 orgs (docs/LLM_MODEL_CHOICE.md): the name prompt on gpt-oss-120b, and
+# the name and site-owner prompt on DeepSeek V4.1 Flash for a website that ends up on another domain. About a
+# fifth of the chosen names are asked again from the filed name (a low confidence, or siblings with one name).
+COST_PER_NAME = 0.00024
+COST_PER_SITE_OWNER = 0.00165
+ASKED_AGAIN_SHARE = 0.2
+
+
+def apply_display_names(
+    df, session, choose_sources, source_col="Data Source", id_col="uid", name_col="Organization", dba_col=None,
+    domain_cache=None, site_owner=False, website_col="Website_cb_cd", summary_col="Website Summary",
+    website_key_col="extracted_website_key", scrape_backend="inhouse", max_errors=5,
+):
+    """``selected_name`` for every row of ``df``: the name to show.
+
+    The education tracker's wrapper, with the sources as arguments so every project calls one function. Rows of
+    ``choose_sources`` get the model's choice among the filed name, the DBA and the website (``pick_names``; with
+    ``site_owner``, also who owns a website that ends up on another domain). The other rows keep their filed name
+    with its casing fixed (``choose=False``); an answer that adds or changes a word is not used (``same_words``). A
+    chosen name that misspells a word of the filed name is asked again from the filed name
+    (``misspells_filed_name``). A row with no usable answer keeps its filed name. Legal suffixes are dropped. The
+    model reads each website's scraped text (``site_texts``).
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        One row per organization.
+    session : sqlalchemy.orm.Session
+        Session on the database that caches the answers and holds the scrape tables.
+    choose_sources : collection of str
+        The ``source_col`` values whose names the model chooses (filed names, often in capitals, with DBAs).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed like ``df``: ``selected_name``, and ``site_owner`` when asked for.
+    """
+    keys = df[website_key_col] if website_key_col in df.columns else pd.Series(None, index=df.index)
+    texts = site_texts(keys.dropna(), session, scrape_backend=scrape_backend)
+    rows = df.assign(scraped_text=keys.map(texts))
+    cols = {"id_col": id_col, "name_col": name_col, "website_col": website_col, "summary_col": summary_col,
+            "text_col": "scraped_text", "max_errors": max_errors}
+    chosen = rows[source_col].isin(set(choose_sources))
+    filed = dict(zip(rows[id_col].astype(str), rows[name_col], strict=True))
+
+    def slips(answers, _rows):
+        return pd.Series([misspells_filed_name(filed[str(i)], a)
+                          for i, a in zip(answers[id_col], answers["display_name"], strict=True)],
+                         index=answers.index)
+
+    picked = pick_names(rows[chosen], session, domain_cache=domain_cache, dba_col=dba_col, site_owner=site_owner,
+                        refuse=slips, **cols)
+    cased = pick_names(rows[~chosen], session, choose=False, **cols)
+    cased = cased[[same_words(filed[str(i)], a) for i, a in cased.items()]]
+    names = pd.concat([picked["display_name"] if site_owner else picked, cased])
+    ids = df[id_col].astype(str)
+    selected = ids.map(names).where(lambda n: n.notna(), df[name_col])
+    out = pd.DataFrame({"selected_name": selected.map(lambda n: drop_legal_suffix(n) if isinstance(n, str) else n)},
+                       index=df.index)
+    if site_owner:
+        out["site_owner"] = ids.map(picked["site_owner"])
+    logger.info("Display names: the model named %d of %d rows of %s and cased %d of %d other rows; the rest keep "
+                "their filed name", int(ids[chosen].isin(names.index).sum()), int(chosen.sum()), sorted(choose_sources),
+                int(ids[~chosen].isin(names.index).sum()), int((~chosen).sum()))
+    return out
+
+
+def estimate_display_name_cost(df, choose_sources, source_col="Data Source", domain_cache=None, site_owner=False,
+                               website_col="Website_cb_cd"):
+    """The calls ``apply_display_names`` would make if nothing were cached, and their cost from the measured cost
+    per organization (``COST_PER_NAME``, ``COST_PER_SITE_OWNER``). Free: nothing is read or called.
+
+    Returns
+    -------
+    dict
+        ``calls`` (by prompt) and ``usd``.
+    """
+    chosen = df[source_col].isin(set(choose_sources))
+    own = df[website_col].map(website_domain)
+    final = df[website_col].map(lambda url: final_domain(url, domain_cache))
+    moved = (chosen & own.ne("") & final.notna() & (final != own)) if site_owner else pd.Series(False, index=df.index)
+    calls = {
+        "name, the model chooses": int((chosen & ~moved).sum()),
+        "name and site owner": int(moved.sum()),
+        "filed name, casing only": int((~chosen).sum()),
+        "asked again from the filed name (estimate)": round(ASKED_AGAIN_SHARE * int(chosen.sum())),
+    }
+    usd = (COST_PER_NAME * (calls["name, the model chooses"] + calls["filed name, casing only"]
+                            + calls["asked again from the filed name (estimate)"])
+           + COST_PER_SITE_OWNER * calls["name and site owner"])
+    return {"calls": calls, "usd": round(usd, 2)}
