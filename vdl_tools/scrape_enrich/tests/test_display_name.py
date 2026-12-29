@@ -439,3 +439,88 @@ def test_site_texts_from_the_firecrawl_tables_go_by_the_stored_verdict(monkeypat
 def test_site_texts_refuse_an_unknown_backend():
     with pytest.raises(KeyError):
         display_name.site_texts(["good.org"], session=None, scrape_backend="v3")
+
+
+# --- the wrapper (D6) ---------------------------------------------------------
+
+
+def two_sources():
+    return pd.DataFrame({
+        "uid": ["g1", "g2", "n1"],
+        "Data Source": ["Giving Tuesday", "Giving Tuesday", "Netzero Insights"],
+        "Organization": ["THE FLORIDA AQUARIUM INC", "REEF CLUB INC", "SEABIN PROJECT LTD"],
+        "Website_cb_cd": ["flaquarium.org", None, "seabin.io"],
+        "Website Summary": [None, None, None],
+        "extracted_website_key": ["flaquarium.org", None, "seabin.io"],
+    })
+
+
+def test_apply_display_names_chooses_for_some_sources_and_cases_the_others(monkeypatch):
+    picker = AnswerPicker({
+        (PROMPT, "g1"): ("The Florida Aquarium", "high"),
+        (PROMPT_FILED_NAME, "n1"): ("Seabin Project Ltd", "high"),
+    })
+    monkeypatch.setattr(display_name, "pick_display_names", picker)
+    monkeypatch.setattr(display_name, "site_texts", lambda keys, session, scrape_backend="inhouse": {})
+    out = display_name.apply_display_names(two_sources(), None, choose_sources={"Giving Tuesday"})
+    # g2 got no answer and keeps its filed name; every name loses its legal suffix
+    assert out["selected_name"].tolist() == ["The Florida Aquarium", "REEF CLUB", "Seabin Project"]
+    assert [c["prompt"] for c in picker.calls if c["ids"] == ["n1"]] == [PROMPT_FILED_NAME]
+
+
+def test_estimate_counts_the_calls_by_prompt():
+    cache = {"flaquarium.org": {"final_domain": "floridaaquarium.org"}}
+    est = display_name.estimate_display_name_cost(two_sources(), {"Giving Tuesday"}, domain_cache=cache, site_owner=True)
+    assert est["calls"] == {"name, the model chooses": 1, "name and site owner": 1, "filed name, casing only": 1,
+                            "asked again from the filed name (estimate)": 0}
+    assert est["usd"] == round(2 * display_name.COST_PER_NAME + display_name.COST_PER_SITE_OWNER, 2)
+
+
+@pytest.mark.parametrize("filed, answer, slip", [
+    ("MAINE-WABANAKI REACH", "Maine-Wabanki Reach", True),
+    ("Na Maka Onaona", "N Maka Onaona", True),
+    ("MALAMA MAUNALUA", "Mlama Maunalua", True),
+    ("RESTIGOUCHE SALMON FOUNDATION", "Restiguoche Salmon Foundation", True),
+    ("MALAMA MAUNALUA", "Mālama Maunalua", False),  # an accent is not a slip
+    ("LOUISIANA OYSTERMEN ASSOCIATIO", "Louisiana Oystermen Association", False),  # a cut-off word completed
+    ("SANTA MONICA BAY RESTORATION FOUNDATION", "The Bay Foundation", False),  # the name the website uses
+    ("THE FLORIDA AQUARIUM INC", "The Florida Aquarium", False),
+])
+def test_misspells_filed_name(filed, answer, slip):
+    assert display_name.misspells_filed_name(filed, answer) is slip
+
+
+def test_same_words_allows_casing_and_suffixes_only():
+    assert display_name.same_words("SEABIN PROJECT LTD", "Seabin Project")
+    assert not display_name.same_words("Aquapak", "Aquapak Polymers")
+    assert not display_name.same_words("T1 Solutions", "Test 1 Solutions")
+
+
+def test_name_key_ignores_accents():
+    assert display_name.name_key("Conservación de la Naturaleza") == display_name.name_key("CONSERVACION DE LA NATURALEZA")
+
+
+def test_apply_display_names_drops_added_words_and_asks_a_slip_again(monkeypatch):
+    rows = two_sources().assign(Organization=["MAINE-WABANAKI REACH", "REEF CLUB INC", "Aquapak"])
+    picker = AnswerPicker({
+        (PROMPT, "g1"): ("Maine-Wabanki Reach", "high"),
+        (PROMPT_FILED_NAME, "g1"): ("Maine-Wabanaki REACH", "high"),
+        (PROMPT_FILED_NAME, "n1"): ("Aquapak Polymers", "high"),
+    })
+    monkeypatch.setattr(display_name, "pick_display_names", picker)
+    monkeypatch.setattr(display_name, "site_texts", lambda keys, session, scrape_backend="inhouse": {})
+    out = display_name.apply_display_names(rows, None, choose_sources={"Giving Tuesday"})
+    assert out["selected_name"].tolist() == ["Maine-Wabanaki REACH", "REEF CLUB", "Aquapak"]
+
+
+@pytest.mark.parametrize("filed, answer", [
+    ("ALASKA LONGLINE FISHERMENS ASSOCIATION", "Alaska Longline Fishermen's Association"),
+    ("WHALE AND DOLPHIN CONSERVATIONINC", "Whale and Dolphin Conservation"),
+    ("REEF GUARDIANS HAWAII", "Reef Guardians Hawai\u02bbi"),
+    ("SAVENATUREORG", "SaveNature.Org"),
+    ("ICARE CORPORATION", "I.CARE"),
+    ("RV PILAR INC", "R/V Pilar"),
+    ("THE ZOOLOGICAL SOCIETY OF THE PALM BEACHES INC", "Palm Beach Zoo and Conservation Society"),
+])
+def test_punctuation_suffixes_and_plurals_are_not_slips(filed, answer):
+    assert not display_name.misspells_filed_name(filed, answer)
