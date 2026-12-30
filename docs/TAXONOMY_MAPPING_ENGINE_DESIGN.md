@@ -4,7 +4,7 @@ How the shared engine in `vdl_tools/shared_tools/taxonomy_mapping/engine/` is bu
 run and the build phases are in [TAXONOMY_MAPPING_ENGINE.md](TAXONOMY_MAPPING_ENGINE.md).
 
 **Status (2026-12-27).** Phases A and B are built: One Earth and Drawdown map and report with the engine. Of phase C (tuning),
-steps 1 and 2 are built. No paid call has been made through the engine yet. The longer
+steps 1, 2 and 4 are built. No paid call has been made through the engine yet. The longer
 notes made while building are in this file's git history (commit `7eedaab`).
 
 ## Summary
@@ -277,8 +277,9 @@ can lead to the next. So the report has one section per choice, and a choice kee
 - **Nothing is replaced.** A result goes below the chart that led to it. That chart stays in the main part, even when the
   answer came out differently from what we expected.
 - **One table lists every choice** with its two options, precision, recall, cost and status. It comes right after the method.
-- **Every project starts with the same questions:** does a checker beat Jev alone, which scores should it read, which other
-  levels need a check, which lines of work count, and where the deepest level is asked about. New ones are added at the end.
+- **Every project starts with the same six decisions, in the same order** (2026-12-30): they are listed in
+  [the steps of an improvement run](TAXONOMY_MAPPING_ENGINE.md#an-improvement-run-step-by-step). New ones are added at the end.
+  *Not built yet: the report still uses its earlier list of questions.*
 - **The numbers of each step are saved in the run's folder** (`tuning/`) when it is measured, by `tuning_measures.py`. A saved
   step is not measured again unless it is named in `again`, so the chart stays the same after the method has changed. If the
   settings name another band than the saved numbers, Report 2 stops and says what to measure again.
@@ -290,10 +291,69 @@ can lead to the next. So the report has one section per choice, and a choice kee
 - **Checked:** One Earth's page gives the mock-up's numbers. The one difference is the Sub-Pillar check's full-run cost, $137
   against $136, because the test's own prices are used. Drawdown's page gives 90.6% and 73.5% for its band.
 - **What Drawdown's page shows:** a third of what a check could fix is 5 points of precision for Clusters and 7 for Sectors, above
-  the suggested 3. November's trial there was on an earlier taxonomy and was never tested on other organizations.
+  the rule's 3. November's trial there was on an earlier taxonomy and was never tested on other organizations.
 - **Which levels get a check** has its own chart: at each level, what is right already, what a perfect check could fix, and what
-  is out of its reach, for recall and for precision. Suggested rule, not confirmed: try a check where a third of what it could fix is
+  is out of its reach, for recall and for precision. The rule (Eric, 2026-12-27): try a check where a third of what it could fix is
   3 points or more; adopt it if it meets the bar, beats a free change of cutoff, and passes a test on other organizations.
+
+### How an improvement run is tracked (2026-12-30, not built)
+
+The steps and the six decisions are in [the plan](TAXONOMY_MAPPING_ENGINE.md#an-improvement-run-step-by-step). This replaces the
+proposal of 2026-12-27, which put every choice through five steps (look, plan, try, test, decide).
+
+**Two small tables per project.** They show what the last run used and what to try next. When a run ends, its tables are
+the starting point of the next one.
+
+| Table | One row for each | Columns |
+| -- | -- | -- |
+| Inputs and prompts | text, taxonomy, prompts | Version used; what changed since the run before; did it help; next |
+| Decisions | the six decisions | Last run used; status; what it found; idea for the next run |
+
+| Status | Means |
+| -- | -- |
+| Changed | A new setting in the last run |
+| Kept, tested | Something else was tried, and this was kept |
+| Kept for now | Still open. The project lead can leave it for the next run |
+
+- **The reasons stay in `DECISIONS.md`,** with who decided and when. The tables hold one line each.
+- **An old finding holds for the text, taxonomy and prompts it was tested on.** If those change, it is only a lead.
+
+**What each change makes you redo**
+
+| Change | New labels? | Run Jev again? | Run the checker again? |
+| -- | -- | -- | -- |
+| New text | Yes | Yes | Yes |
+| New or edited taxonomy | Yes | For the entries that changed | Yes |
+| New model or prompt | Only for the labeller | Only for Jev | If the checker changed, and for new pairs |
+| 1. List the children | Yes | For the target level | Yes |
+| 2. Checker cutoffs | No | No | Only for new pairs |
+| 3. Lines of work | No | No | No |
+| 4. Checker on the levels above | No | No | For those levels |
+| 5 and 6. Children | For the children, if there are none | For new children | If it reads children |
+
+After any change, measure the decisions below it again. That is free unless the checker must read new pairs. Reopen one only if the
+new numbers would change it.
+
+**The test**
+
+- It is run once, on the whole new method, with organizations that no choice was made on. Changes that work one at a time may not
+  work together.
+- A failed test means the method isn't adopted. Trying again needs other organizations.
+- **A fresh test is needed after every run that changed the method.** If nothing changed, the last numbers are carried forward with
+  their date (Eric, 2026-12-27).
+- *Example:* a check on One Earth's Sub-Pillars passed its trial and failed its test, so it was turned down.
+
+**When to try a checker on the levels above** (decision 4): when a third of what a perfect check could fix is 3 points or more. This is
+a rule of thumb from one trial (Eric, 2026-12-27).
+
+**What would be built** (phase C step 5):
+
+- The two tables, filled from the run record, the saved measurements and each project's `tuning_choices.py`.
+- A page that shows the three prompts side by side, with who approved them and when. Drawdown's old `instructions.html` is a start.
+- The check that listing the children doesn't narrow the models (decision 1).
+- The six decisions as the Tuning Report's sections.
+
+### Results and what is left
 
 **A check on One Earth's Sub-Pillars: turned down after its test (Eric, 2026-12-27).** The method stays as it is: only Solutions
 are checked. In the trial and the test, the checker read the Sub-Pillars that

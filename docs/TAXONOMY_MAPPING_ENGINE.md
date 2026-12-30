@@ -8,8 +8,8 @@ Landscape, a new taxonomy), and how the three Linear plans for it fit into one p
 
 The method itself is the one proven on Drawdown (14 Dec 2026 run) and One Earth (16 Dec 2026
 run). Its full description is the `taxonomy-mapping-jev` skill
-(`drawdown/.claude/skills/taxonomy-mapping-jev/`, to move here). This page only shows the order
-of the steps and what each run kind skips.
+(`drawdown/.claude/skills/taxonomy-mapping-jev/`, to move here). This page shows the order
+of the steps, what each run kind skips, and [what an improvement run decides](#an-improvement-run-step-by-step).
 
 ## Three kinds of run
 
@@ -46,22 +46,24 @@ flowchart TD
 
     subgraph TUNE["TUNE: set or improve the method (skipped in an update)"]
         direction TB
-        prev["Read the last run's Report 4<br/>and the findings log"]
-        change{"Change the<br/>taxonomy?"}
+        prev["<b>1. Plan</b><br/>last run's tables and Report 4:<br/>pick what to change"]
+        change{"<b>2. Inputs</b><br/>Change the<br/>taxonomy?"}
         review["<b>Taxonomy review</b><br/>new version of the taxonomy,<br/>with a crosswalk from the old one"]
         r0[["Report 0: taxonomy review"]]
+        prompts{"<b>2. Prompts</b><br/>Approve the questions for Jev<br/>and the instructions for the<br/>labeller and the checker?"}
         score["<b>Score</b><br/>Jev on every text;<br/>only changed entries re-scored"]
         label["<b>Label the samples</b> (Opus)<br/>carry forward earlier labels where nothing changed;<br/>label only new or touched pairs"]
-        rule["<b>Choose the rule</b><br/>rule search on stored scores,<br/>checker band"]
+        rule["<b>3. Six decisions, in order</b><br/>target level, levels above,<br/>children of the target"]
         r2[["Report 2: tuning"]]
-        test["<b>Test once</b><br/>on a fresh final sample"]
+        test["<b>4. Test once</b><br/>on a fresh final sample"]
         adopt{"Adopt the<br/>new method?"}
-        pin["Method pinned in the taxonomy's settings:<br/>taxonomy version, questions, band, checker version"]
+        pin["Method pinned in the taxonomy's settings:<br/>taxonomy version, prompts, the six decisions"]
 
         prev --> change
         change -->|yes| review
-        change -->|"no: new questions,<br/>labeller or checker"| score
-        review --> r0 --> score
+        change -->|no| prompts
+        review --> r0 --> prompts
+        prompts -->|yes| score
         score --> label --> rule --> r2 --> test --> adopt
         adopt -->|yes| pin
         adopt -->|"no: keep the method in use"| keep["Keep the earlier method"]
@@ -112,7 +114,7 @@ flowchart TD
     class inputs,score,label,test,step1,checker,step2 paid
     class prev,review,rule,pin,keep,export,record,dash free
     class r0,r1,r2,r3,r4 report
-    class kind,change,adopt,publish,deep decide
+    class kind,change,prompts,adopt,publish,deep decide
     class start,live endpoint
 ```
 
@@ -132,8 +134,8 @@ Notes on the diagram:
   Jev or the checker missed, which can raise the parents' recall. When the deep level is the
   target level, the band and the checker also have to cover that level. Which strategy is
   worth it is an open question: VIB-303.
-- **Choose the rule** is free on stored scores, but trying the checker on every pair the
-  labeller read is a small paid step.
+- **The six decisions** are mostly free on stored scores. Trying the checker on every pair the
+  labeller read is a small paid step. Decision 1 needs new labels if the labeller hasn't seen the children.
 - **The roll-up is tested, not assumed** (Eric, 2026-12-27). Today an organization gets every
   match from any of its lines of work or its description (the "union"). The alternative, "core
   first", uses the matches of its core lines of work; if there are none, those of its core and
@@ -159,17 +161,65 @@ Notes on the diagram:
   Drawdown organizations, which ask whether the entry is true, gave the union Solution recall
   +9 points (range +5 to +13) and precision -8 (-13 to -3). Details: drawdown `jev/DECISIONS.md`
   and oneearth `jev/activities/README.md`.
-- **Children in a parent's question is an explicit choice in every run** (VIB-305). Each
-  level's children can be left out of the parent's question, listed as examples that widen
-  it, or listed as the complete list that limits it. Jev, the labeller and the checker must
-  all use the same choice. It is a setting, the run record stores it, and an improve run
-  asks it again instead of inheriting it silently. Drawdown has so far left its Activities
-  out of the Solution questions. Its one test (2026-11-16) showed them only to Jev, with no
-  gain, so its next improve run re-tests them like with like.
+- **Children in a parent's question** (VIB-305) are two separate questions:
+  - *What does the list mean?* Examples that widen the parent, or the complete list that limits it. The taxonomy decides
+    this, so it is the same for every model, in the same words. It is checked when the prompts are approved.
+  - *Do we list them?* This is decision 1. All three models see the list, or none does, so that they judge the same thing.
+    One Earth's 16 December run left Jev out. The next run lists them for Jev too (Eric, 2026-12-18).
+
+  Both are settings, and the run record stores them. Drawdown has so far left its Activities out of the Solution questions.
+  Its one test (2026-11-16) showed them only to Jev, with no gain.
 - **Assess in an update run.** The method has not changed, so the test-sample precision and
   recall are the same as the last tuned run. What can change is coverage, depth and funding on
   all organizations, which the standard comparison shows. It labels nothing
   new (decided 2026-12-26, VIB-304).
+
+## An improvement run, step by step
+
+Written on 2026-12-30, after the December runs. A first run follows the same steps, with nothing to carry forward.
+
+| Step | What happens |
+| -- | -- |
+| **1. Plan** | Open the last run's tables. Look at what is weakest and what costs most. Pick what to change: an input, a prompt, or one or two decisions |
+| **2. Check inputs and prompts** | If the text or the taxonomy is new, check that it beats the old one, on the same organizations with new labels. The project lead approves all three prompts before any paid call |
+| **3. Decide, in order** | Go through the six decisions on about 500 labelled organizations. Change each one or keep it |
+| **4. Test, then map everyone** | Compare old and new once, on about 400 new organizations. Then decide if the gain is worth the full cost |
+
+**Approving the prompts.** The three prompts are Jev's questions, the labeller's instructions and the checker's instructions. Read all
+three, even if nothing changed. Fix the labeller's first: rewording it later means paying for new labels.
+
+- **Same rules:** do all three say the same thing about what counts as a match?
+- **Children:** if a prompt lists them, does it say what the list means, in the same words as the others?
+- **Fit:** do the field names, level names and examples still match the text and the taxonomy?
+- **Mistakes:** do the last run's errors point to a confusing phrase?
+
+Try new wording on about 5 organizations with hard cases. Then compare Jev's or the checker's new wording with the old one on the
+labelled sample. For the labeller, the project lead reads the answers that changed, because its answers are what we measure against.
+
+*Example:* One Earth's checker (`oc1e`) says to use the children "not as a list to match words against". Unlike the labeller's
+instructions, it never says that the list is incomplete. Reading the prompts side by side shows this.
+
+**The six decisions.** The target level is the level the run is tuned for: Solutions in both projects. Options go from
+cheapest to costliest. Levels are nested, so a match always counts for its parents.
+
+| About | Decision | Options | How to decide |
+| -- | -- | -- | -- |
+| Target level | 1. List the children? | No; yes, for all three models | More found? Also check that the list doesn't narrow the models: is work that fits none of the listed children still found? |
+| Target level | 2. Which scores does the checker read? | Accept the Tuning Report's lower and upper cutoff, or change either one | A wider range finds more and costs more |
+| Target level | 3. Leave out some lines of work? | Core lines only; all but minor lines; all lines | After decision 2, because it depends on the checker's answers. Lines also share out the funding |
+| Levels above | 4. Do these levels need a checker? | No: Jev's scores plus the parents of every match; yes, on the level just above | Is a level above right much less often than the target level? |
+| Children of the target | 5. Which children do we ask about? | Those under matched entries; under all entries with the same parent as a match; under all entries Jev scored 0.1 or more | The first only adds depth. The others can also find missed entries: a child that is kept always adds its parent, even where the checker said no to the parent (Eric, 2026-12-30; not built) |
+| Children of the target | 6. Which children do we keep? | Those above one Jev cutoff; or a lower and an upper cutoff, with the checker reading what is between | Choose the cutoffs as in decision 2. Set them separately for children that would add a parent, because a wrong one adds a wrong parent (Eric, 2026-12-30; not built, not tested). How much does this level matter to the project? One Earth, 400 test organizations: keeping children at Jev 0.8 or more outside matched Solutions added 201 Solutions, 54 of them right |
+
+**A change can win in two ways:**
+
+- **Better:** precision or recall rises at least 3 points and the other falls no more than 1, or both rise, by at least 4 together. No
+  other level falls more than 2. The project lead decides if the gain is worth the extra cost.
+- **Cheaper:** it saves money. The target level falls no more than 1 point, other levels no more than 2, coverage and depth no
+  more than 1.
+
+What to redo after each change, and how the run is tracked, is in the
+[design note](TAXONOMY_MAPPING_ENGINE_DESIGN.md#how-an-improvement-run-is-tracked-2026-12-30-not-built).
 
 ## Where each step's code comes from
 
@@ -258,7 +308,7 @@ checker answers, so they cost nothing. Any step of $1 or more waits for approval
 | 2. Rule search and the checker's band, in one place | VIB-293 | Both projects' bands are measured again. One Earth: 0.2 to 0.85, the adopted one. Drawdown: 0.2 to 0.85; the adopted one is 0.2 to 0.9, chosen with an earlier rule | none |
 | 3. The other method choices, measured on the same labels: the roll-up (is the match true?), how much "minor" lines count, and which parents a deep pass covers | VIB-293, VIB-281, VIB-303 | The numbers already recorded in the issues | none |
 | 4. Report 2 (tuning), in the simpler layout: the suggested method first, then one section per choice (why we looked, what we tried, where it stands), which stays as the tuning goes on ([method](TAXONOMY_MAPPING_ENGINE_DESIGN.md#for-phase-c-tuning)). | VIB-307 | Same numbers as the approved mock-up; Drawdown's page built too; pages rendered and looked at | none |
-| 5. One script per project for an improve run, which lists every choice with the last run's value. The old tuning scripts are deleted | VIB-293, VIB-305 | Steps 1 to 4 run again after the deletion | none |
+| 5. The improvement run's tables, one set per project: inputs and prompts, then the six decisions, each with the last run's choice, its status, what it found and an idea for the next run ([plan](TAXONOMY_MAPPING_ENGINE_DESIGN.md#how-an-improvement-run-is-tracked-2026-12-30-not-built)). The three prompts are shown side by side for approval. The old tuning scripts are deleted | VIB-293, VIB-305 | Steps 1 to 4 run again after the deletion | none |
 | 6. Is a match central to the organization? Label a small new set, then choose the roll-up and how "minor" lines count | VIB-293, VIB-281 | Eric labels 20 organizations blind | trial under $1; about $9 to $13 in all |
 | 7. Carry earlier labels forward when the taxonomy changes | VIB-302 | 50 untouched texts labelled again give the same answers | about $2 to $3 |
 | 8. Taxonomy review and Report 0, which also run on a taxonomy with no mapping | VIB-203, VIB-307 | It finds the 36 cases found by hand in Drawdown's 25 November taxonomy | quoted first |
@@ -286,5 +336,5 @@ maps them to issue numbers.
 - **When to use a deep pass, and under which parents:** VIB-303 (phase C).
 - **Which lines of work place an organization:** the roll-up test is part of VIB-293, and how much
   "minor" lines count is VIB-281 (phase C).
-- **What a parent's children mean in its question,** asked again in every improve run:
+- **Whether to list a parent's children,** asked again in every improve run (decision 1):
   VIB-305 (phase C).
