@@ -307,7 +307,7 @@ checker answers, so they cost nothing. Any step of $1 or more waits for approval
 | 1. Samples and labellers: draw the samples, label them, and label the deepest level. Each taxonomy keeps its own answer rules | VIB-293 | One Earth's December samples, requests and labels come out the same | none |
 | 2. Rule search and the checker's band, in one place | VIB-293 | Both projects' bands are measured again. One Earth: 0.2 to 0.85, the adopted one. Drawdown: 0.2 to 0.85; the adopted one is 0.2 to 0.9, chosen with an earlier rule | none |
 | 3. The other method choices, measured on the same labels: the roll-up (is the match true?), how much "minor" lines count, and which parents a deep pass covers | VIB-293, VIB-281, VIB-303 | The numbers already recorded in the issues | none |
-| 4. Report 2 (tuning), in the simpler layout: the suggested method first, then one section per choice (why we looked, what we tried, where it stands), which stays as the tuning goes on ([method](TAXONOMY_MAPPING_ENGINE_DESIGN.md#for-phase-c-tuning)). | VIB-307 | Same numbers as the approved mock-up; Drawdown's page built too; pages rendered and looked at | none |
+| 4. Report 2 (tuning), in the simpler layout: the suggested method first, then one section for each of the six decisions (why we looked, what we tried, where it stands), which stays as the tuning goes on ([method](TAXONOMY_MAPPING_ENGINE_DESIGN.md#for-phase-c-tuning)). | VIB-307 | Same numbers as the approved mock-up; Drawdown's page built too; pages rendered and looked at | none |
 | 5. The improvement run's tables, one set per project: inputs and prompts, then the six decisions, each with the last run's choice, its status, what it found and an idea for the next run ([plan](TAXONOMY_MAPPING_ENGINE_DESIGN.md#how-an-improvement-run-is-tracked-2026-12-30-not-built)). The three prompts are shown side by side for approval. The old tuning scripts are deleted | VIB-293, VIB-305 | Steps 1 to 4 run again after the deletion | none |
 | 6. Is a match central to the organization? Label a small new set, then choose the roll-up and how "minor" lines count | VIB-293, VIB-281 | Eric labels 20 organizations blind | trial under $1; about $9 to $13 in all |
 | 7. Carry earlier labels forward when the taxonomy changes | VIB-302 | 50 untouched texts labelled again give the same answers | about $2 to $3 |
@@ -316,6 +316,19 @@ checker answers, so they cost nothing. Any step of $1 or more waits for approval
 Step 8 doesn't depend on the others. A checker for the deepest level (VIB-280) is left out for now: that level
 doesn't move funding, and a full run would need about 100,000 calls. Phase C ends with the tools checked on December's data. The first real
 improve run is a separate decision, with its own quote.
+
+**Phase E: the skill moves here, then one cleanup of the docs** (Eric, 2026-12-31). The skill began in the drawdown repo, but it
+is for any taxonomy, so it should live with the engine (VIB-300). When the engine is finished, one cleanup leaves the smallest set
+of docs that is easy to keep up to date, with each thing written once:
+
+- **Process page:** what happens, who decides what, and what each report shows.
+- **Skill:** how to do each step, and the traps. It points to the page and the code instead of repeating them.
+- **Engine docs:** the code, its settings and what was checked. The finished build phases go.
+- **Each project:** its settings, decisions, findings and results.
+
+To settle before the move: vdl-tools is public. The skill also holds project costs and findings (mostly `references/lessons.md`), so
+decide which parts stay in the private project repos. The earlier draft plan suggested VDL's private plugin repo for this reason.
+Until the cleanup, [the engine folder's checklist](../vdl_tools/shared_tools/taxonomy_mapping/engine/CLAUDE.md) keeps them aligned.
 
 Order: A, then B, then C and D in either order; E alongside. A first run of a new taxonomy
 is phase C with nothing to carry forward.

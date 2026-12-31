@@ -1,13 +1,13 @@
 """
-Report 2, tuning: the method, and every choice that led to it
+Report 2, tuning: the method, and the six decisions behind it
 =============================================================
 
-The page follows the choices of the tuning (tuning_measures.py measures them). Each has a number and its own section, which
-stays when the tuning goes on: why we looked, what we tried, where it stands. A result goes below the chart that led to it and
-never replaces it. One table near the top lists every choice, with what it gains or costs.
+The page follows the six decisions of an improvement run, in the same order as docs/TAXONOMY_MAPPING_ENGINE.md. Each has its own
+section, which stays when the tuning goes on: why we looked, what we tried, where it stands. A result goes below the chart that
+led to it and never replaces it. One table near the top lists every decision, with what it gains or costs.
 
-The numbers come from the run's saved tables. The project types only the words: each choice's status, who decided and when,
-and notes (``choices`` in ``build_report``). No paid calls.
+The numbers come from the run's saved tables (tuning_measures.py measures them). The project types only the words: each
+decision's status, who decided and when, and notes (``choices`` in ``build_report``). No paid calls.
 """
 
 import math
@@ -77,8 +77,11 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.tuning_measures import (
 
 PAGE_FILE = "report2_tuning_report.html"
 
-# The choices every tuning has, in this order. A project's own choices come after them
-STANDARD_CHOICES = ("checker", "band", "levels", "core lines", "minor lines", "deepest")
+# The six decisions every tuning has, in this order. A project's own decisions come after them
+#   children: list the deepest level's entries in the prompts?      levels: do the levels above need a checker?
+#   scores:   which scores does the checker read, if any?           ask:    under which parents do we ask about the deepest level?
+#   lines:    leave out some lines of work?                         keep:   which of the deepest level's entries do we keep?
+STANDARD_CHOICES = ("children", "scores", "lines", "levels", "ask", "keep")
 ADOPTED, TURNED_DOWN, OPEN, NOT_MEASURED = STATUSES = ("Adopted", "Turned down", "Open", "Not measured yet")
 
 LITTLE = 2                                   # reading lower "finds little" if it adds fewer points of recall than this
@@ -112,13 +115,13 @@ def points(number: float) -> str:
 
 
 def status_html(choice: dict) -> str:
-    """A choice's status, colored, and its short reason."""
+    """A decision's status, colored, and its short reason."""
     css = {ADOPTED: "done", OPEN: "open", NOT_MEASURED: "open"}.get(choice["status"], "")
     return f"<b class='{css}'>{choice['status']}.</b> {choice.get('short', '')}"
 
 
 def where_it_stands(choice: dict) -> list[str]:
-    """The last part of a choice's section: its status, who decided and when, and the project's note."""
+    """The last part of a decision's section: its status, who decided and when, and the project's note."""
     decided = f" ({choice['decided']})" if choice.get("decided") else ""
     return ["<h3>Where it stands</h3>", f"<p><b>{choice['status']}</b>{decided}. {choice.get('note', '')}</p>"]
 
@@ -202,11 +205,11 @@ def method_section(tuning: dict, status: str, settings: MappingSettings) -> list
 
 
 # ---------------------------------------------------------------------------
-# The table of choices
+# The table of decisions
 # ---------------------------------------------------------------------------
 
 def choices_table(tuning: dict, choices: dict, settings: MappingSettings) -> list[str]:
-    """Every choice in one table: its two options, what the change gains or loses, its cost and its status."""
+    """Every decision in one table: its two options, what the change gains or loses, its cost and its status."""
     checked, bands, sample = settings.checked_level, at_top(tuning, settings), tuning[SAMPLE_TABLE].iloc[0]
     low, high, now, start = sample["low"], sample["high"], bands.loc[sample["low"]], bands.iloc[0]
     rates, lines, deepest = tuning["method_rates"], tuning["lines_rates"], settings.deepest_level_plural
@@ -232,43 +235,66 @@ def choices_table(tuning: dict, choices: dict, settings: MappingSettings) -> lis
         cost = f"${now['usd']:,.0f} &rarr; ${now['usd'] + facts['full_run_usd']:,.0f}" if "full_run_usd" in facts else ""
         level_row = [f"Check {facts['level']}s too?", f"Only {checked}s", f"The LLM checks {facts['level']}s too",
                      *bars(tuning[f"{last}_rates"], METHOD, WITH_CHECK, facts["level"]), cost]
-        measured_note = (f"Choice 3 is measured on {facts['level']}s, on {facts['n_orgs']} organizations. The others are "
+        measured_note = (f"Decision 4 is measured on {facts['level']}s, on {facts['n_orgs']} organizations. The others are "
                          f"measured on {checked}s, on the {sample['n_orgs']} organizations used for tuning.")
-    measured_note += (f" Choice 2 is compared with the highest start we tried, not with an earlier run. Section 2 shows every "
-                      "step in between.")
+    measured_note += (" The second row of decision 2 compares with the highest start we tried, not with an earlier run. Section 2 "
+                      "shows every step in between.")
     ask_everywhere = (f"Under every {checked} Jev scores {settings.deep_pass_from:g} or more"
                       if settings.deep_pass_from is not None else f"Under every {checked} above a low Jev score")
     ask_matched = f"Under matched {checked}s only"
     ask = [ask_matched, ask_everywhere] if settings.deep_pass_from is None else [ask_everywhere, ask_matched]
+
+    # one or more rows per decision, each: question, without, with, precision, recall, cost
     rows = {
-        "checker": [f"Check {checked}s with an LLM?", "Jev alone", f"Checker on the unsure {checked}s",
+        "children": [[f"List the {deepest} in the prompts?", "Not listed", "Listed for all three models", "", "", ""]],
+        "scores": [[f"Which {checked} scores does the checker read?", "None: Jev alone", f"{low:g} to {high:g}",
                     *bars(rates, JEV_ALONE, METHOD), f"$0 &rarr; ${now['usd']:,.0f}"],
-        "band": [f"Which {checked} scores should it read?", f"{start['floor']:g} to {high:g}, the highest start tried", f"{low:g} to {high:g}",
-                 *bars(tuning["bands_rates"], NARROWEST, METHOD), f"${start['usd']:,.0f} &rarr; ${now['usd']:,.0f}"],
-        "levels": level_row,
-        "core lines": ["Which lines of work count?", "All of them", "Core lines first, others only if core lines match nothing",
-                       *bars(lines, METHOD, CORE_FIRST), ""],
-        "minor lines": ["Count \"minor\" lines?", "Yes", "No", *bars(lines, METHOD, NO_MINOR), ""],
-        "deepest": [f"Where do we ask about {deepest}?", *ask, "", "", ""],
-        **{name: [choice["question"], choice["without"], choice["with"], "", "", ""]
+                   ["", f"{start['floor']:g} to {high:g}, the highest start tried", f"{low:g} to {high:g}",
+                    *bars(tuning["bands_rates"], NARROWEST, METHOD), f"${start['usd']:,.0f} &rarr; ${now['usd']:,.0f}"]],
+        "lines": [["Leave out some lines of work?", "All lines count", "Core lines first, others only if core lines match nothing",
+                   *bars(lines, METHOD, CORE_FIRST), ""],
+                  ["", "All lines count", "All but \"minor\" lines", *bars(lines, METHOD, NO_MINOR), ""]],
+        "levels": [level_row],
+        "ask": [[f"Which {deepest} do we ask about?", *ask, "", "", ""]],
+        "keep": [[f"Which {deepest} do we keep?", f"Those Jev scores {settings.deepest_cutoff:g} or more",
+                  "The checker reads the unsure ones", "", "", ""]],
+        **{name: [[choice["question"], choice["without"], choice["with"], "", "", ""]]
            for name, choice in choices.items() if name not in STANDARD_CHOICES}}
-    headings = ["Choice", "Without the change", "With the change", "Precision", "Recall", "Total checker cost, full run",
+    headings = ["Decision", "Without the change", "With the change", "Precision", "Recall", "Total checker cost, full run",
                 "Where it stands"]
     html = "".join(f"<th>{heading}{mini_axis(axis) if heading in ('Precision', 'Recall') else ''}</th>" for heading in headings)
     html = f"<table class='t wide'><thead><tr>{html}</tr></thead><tbody>"
-    for number, (name, row) in enumerate(rows.items(), start=1):
-        cells = [f"{number}. {row[0]}", *row[1:], status_html(choices[name])]
-        # each cell carries its column's name, which a phone shows in place of the header row
-        html += "<tr>" + "".join(f"<td data-h='{heading}'{' class=bars' if heading in ('Precision', 'Recall') else ''}>{cell}</td>"
-                                 for heading, cell in zip(headings, cells)) + "</tr>"
-    return ["<h2>Every choice at a glance</h2>",
+    for number, (name, decision_rows) in enumerate(rows.items(), start=1):
+        for i, row in enumerate(decision_rows):
+            # the second row of a decision is another comparison: it leaves out the question and the status
+            first = f"{number}. {row[0]}" if i == 0 else f"<span class='sub'>{number}, second comparison</span>"
+            cells = [first, *row[1:], status_html(choices[name]) if i == 0 else ""]
+            # each cell carries its column's name, which a phone shows in place of the header row
+            html += "<tr>" + "".join(f"<td data-h='{heading}'{' class=bars' if heading in ('Precision', 'Recall') else ''}>{cell}</td>"
+                                     for heading, cell in zip(headings, cells)) + "</tr>"
+    return ["<h2>Every decision at a glance</h2>",
             key([("Without the change", PALE, ""), ("With the change", CHANGED_COLOR, ""),
                  ("Line at the end of a bar: 95% range", "", ""), (f"Bars start at {axis:.0f}%, not 0", "", "")]),
             f"<div style='overflow-x:auto'>{html}</tbody></table></div>", f"<p>{measured_note}</p>"]
 
 
 # ---------------------------------------------------------------------------
-# Choice 1: a checker, or Jev alone
+# Decision 1: list the deepest level's entries in the prompts
+# ---------------------------------------------------------------------------
+
+def children_section(choice: dict, settings: MappingSettings) -> list[str]:
+    """What each model's prompt says about the children of a checked entry, and where the decision stands."""
+    checked, deepest = settings.checked_level, settings.deepest_level_plural
+    names = {"jev": "Jev", "labeller": "The labeller", "checker": "The checker"}
+    words = {"left out": "doesn't see them", "examples": "sees them as examples", "complete list": "sees them as the complete list"}
+    seen = ". ".join(f"{names[model]} {words[how]}" for model, how in settings.children_in_question.items())
+    return [f"<h2>1. List the {deepest} in the prompts?</h2>",
+            f"<p>A {checked}'s {deepest} show how wide it is, so listing them may find more. All three models should see the same: "
+            f"then they judge the same thing. In this mapping: {seen}.</p>", *where_it_stands(choice)]
+
+
+# ---------------------------------------------------------------------------
+# Decision 2: which scores the checker reads. First, a checker or Jev alone
 # ---------------------------------------------------------------------------
 
 def bar_zone(now: dict, right: float) -> list[tuple]:
@@ -279,7 +305,7 @@ def bar_zone(now: dict, right: float) -> list[tuple]:
             (r + BAR_GAIN, p - BAR_LOSS), (right, p - BAR_LOSS), (right, 100)]
 
 
-def checker_section(tuning: dict, status: str, choice: dict, settings: MappingSettings) -> list[str]:
+def checker_part(tuning: dict, status: str, settings: MappingSettings) -> list[str]:
     """Every option by precision and recall, and what the checker does to the levels above."""
     checked, rates, lines, rules = settings.checked_level, tuning["method_rates"], tuning["lines_rates"], tuning["rules"]
     bands, sample = at_top(tuning, settings), tuning[SAMPLE_TABLE].iloc[0]
@@ -315,8 +341,8 @@ def checker_section(tuning: dict, status: str, choice: dict, settings: MappingSe
                for row in [pick(rates, version=METHOD, level=level, measure="precision")] if verdict(row) != "no clear change"]
     precision_words = f"{'; '.join(changed)}." if changed else "Their precision doesn't clearly change."
     return [
-        f"<h2>1. Check {checked}s with an LLM: {'some rules' if as_good else 'no rule'} without it "
-        f"{'do' if as_good else 'does'} as well</h2>",
+        f"<h3>With the checker or without: {'some rules' if as_good else 'no rule'} without it "
+        f"{'do' if as_good else 'does'} as well</h3>",
         "<p>Up and to the right is better. The green area is our bar: how far a change has to beat Jev alone."
         f"{reach_words}</p>",
         key([(f"With the checker (it reads Jev scores from the number shown up to {bands['top'].iloc[0]:g})",
@@ -330,8 +356,7 @@ def checker_section(tuning: dict, status: str, choice: dict, settings: MappingSe
         f"{now['recall']:.0f}%.</p>",
         f"<h3>{f'It also finds more {names_of(above)}' if all_rise else f'What it does to {names_of(above)}'}</h3>",
         f"<p>Each {checked} the checker accepts brings its parents. {moves}. {precision_words}</p>",
-        *compare_versions(rates, JEV_ALONE, METHOD, "Jev alone, simple rule", status, settings),
-        *where_it_stands(choice)]
+        *compare_versions(rates, JEV_ALONE, METHOD, "Jev alone, simple rule", status, settings)]
 
 
 def rules_detail(tuning: dict, status: str, settings: MappingSettings) -> str:
@@ -342,7 +367,7 @@ def rules_detail(tuning: dict, status: str, settings: MappingSettings) -> str:
     n_meet = int(held["meets_bar"].sum())
     rows = [("With the checker", True, share(picks[precision].mean()), share(picks[recall].mean())),
             *[(RULE_NAMES[r["family"]], False, share(r[precision]), share(r[recall])) for _, r in held.iterrows()]]
-    return more("Choice 1: rules without the checker", [
+    return more("Decision 2: rules without the checker", [
         "<p>Each kind of rule was tuned on half the organizations for the best balance, and measured on the other half, "
         f"{len(picks)} times. The checker's band was picked and measured the same way. "
         f"{'None' if n_meet == 0 else n_meet} of the other rules {'meets' if n_meet <= 1 else 'meet'} the bar. The gray line in "
@@ -351,15 +376,15 @@ def rules_detail(tuning: dict, status: str, settings: MappingSettings) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Choice 2: which scores the checker reads
+# Decision 2, second part: the lowest and highest score it reads
 # ---------------------------------------------------------------------------
 
-def band_section(tuning: dict, status: str, choice: dict, settings: MappingSettings) -> list[str]:
-    """What each lowest score finds and costs, and then each score to accept from."""
+def scores_section(tuning: dict, status: str, choice: dict, settings: MappingSettings) -> list[str]:
+    """The checker against Jev alone, then what each lowest score finds and costs, and each score to accept from."""
     checked, bands, sample = settings.checked_level, at_top(tuning, settings), tuning[SAMPLE_TABLE].iloc[0]
     low, high = sample["low"], sample["high"]
     now, lowest = bands.loc[low], bands.iloc[-1]
-    heading = f"2. Which {checked} scores it reads"
+    heading = f"2. Which {checked} scores the checker reads"
     if lowest["floor"] < low and lowest["recall"] - now["recall"] < LITTLE:
         heading += f": below {low:g} costs more and finds little"
     rows = [(f"{floor:g}", status.lower() if floor == low else "", r["recall"], r["precision"], r["usd"])
@@ -375,7 +400,9 @@ def band_section(tuning: dict, status: str, choice: dict, settings: MappingSetti
     start, most = max(math.floor(both[["precision", "recall"]].min().min() / 10) * 10 - 10, 0), both["usd"].max()
     first = bands.iloc[0]
     return [f"<h2>{heading}</h2>",
-            f"<p>This section is only about {checked}s, the one level the checker reads. The share of {checked} matches that "
+            *checker_part(tuning, status, settings),
+            "<h3>What each range of scores finds and costs</h3>",
+            f"<p>This is only about {checked}s, the one level the checker reads. The share of {checked} matches that "
             f"are right goes from {first['precision']:.1f}% when it reads from {first['floor']:g}, to {now['precision']:.1f}% "
             f"from {low:g} and {lowest['precision']:.1f}% from {lowest['floor']:g}. The share of right matches found goes from "
             f"{first['recall']:.1f}% to {now['recall']:.1f}% and {lowest['recall']:.1f}%. Both are on one scale, from {start}% to "
@@ -410,7 +437,7 @@ def band_detail(tuning: dict, settings: MappingSettings) -> str:
         each = "" if pd.isna(r.usd_per_right) else f", ${r.usd_per_right:.2f} each"
         step_rows.append((f"{r.from_floor:g} to {r.floor:g}", r.floor == low, added,
                           [(100 * r.share_found, f"{100 * r.share_found:.0f}%{each}", "")]))
-    return more("Choice 2: how the range was chosen", [
+    return more("Decision 2: how the range was chosen", [
         "<p>The top is the one that finds the most, among those whose share of right matches is not clearly below the best. "
         f"The bottom is the highest one that finds {100 * SHARE_FOUND:.0f}% of the extra right matches: those found when reading "
         f"from {lowest:g} and missed when reading from {highest:g}. On all {sample['n_orgs']} organizations this gives "
@@ -429,7 +456,39 @@ def band_detail(tuning: dict, settings: MappingSettings) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Choice 3: a check on another level
+# Decision 3: which lines of work count
+# ---------------------------------------------------------------------------
+
+def lines_section(tuning: dict, choice: dict, settings: MappingSettings) -> list[str]:
+    """Core lines first, and leaving minor lines out."""
+    lines, checked = tuning["lines"].set_index("version"), settings.checked_level
+    dropped = [f"{name} drops {lines.loc[version, 'dropped']} {checked} matches, {lines.loc[version, 'dropped_right']} of them right."
+               for version, name in ((CORE_FIRST, "Core lines first"), (NO_MINOR, "Leaving out minor lines"))]
+    return ["<h2>3. Leave out some lines of work?</h2>",
+            f"<p>{' '.join(dropped)} But today a match counts as right if any one text supports it, even a side activity, so these "
+            "numbers can't show which matches are a main part of an organization's work.</p>", *where_it_stands(choice)]
+
+
+def lines_detail(tuning: dict, settings: MappingSettings) -> str:
+    """Accuracy at each level, and coverage of all organizations, for decision 3."""
+    rates, lines, checked = tuning["lines_rates"], tuning["lines"].set_index("version"), settings.checked_level
+    html = ["<h3>Core lines first: accuracy at each level</h3>",
+            *compare_versions(rates, METHOD, CORE_FIRST, "All lines count", "Core lines first", settings)]
+    if "matched" in lines:                              # the checker has read every organization
+        now, core = lines.loc[METHOD], lines.loc[CORE_FIRST]
+        rows = [(name, False, share(now[column]), share(core[column])) for name, column in (
+            ("Organizations matched", "matched"), (f"Organizations that reach a {checked}", "reaching"),
+            (f"Funding of organizations that reach a {checked}", "funding"))]
+        html += ["<h3>Core lines first: how many organizations, and how deep</h3>",
+                 paired_bars(f"All {now['n_orgs']:,.0f} organizations", "All lines count", "Core lines first", rows, names=True),
+                 f"<p>Core lines first makes {core['n_matches']:,.0f} {checked} matches in all, against {now['n_matches']:,.0f} now.</p>"]
+    html += ["<h3>Without minor lines: accuracy at each level</h3>",
+             *compare_versions(rates, METHOD, NO_MINOR, "All lines count", "Without minor lines", settings)]
+    return more("Decision 3 in full", html)
+
+
+# ---------------------------------------------------------------------------
+# Decision 4: a check on another level
 # ---------------------------------------------------------------------------
 
 def could_change(levels: pd.DataFrame, settings: MappingSettings) -> str:
@@ -488,7 +547,7 @@ def levels_section(tuning: dict, choice: dict, settings: MappingSettings) -> lis
     """Why a check on another level was looked at, what its trials and tests found, and the decision."""
     results = choice.get("results", [])
     names = [f"{tuning[r['table'] + '_facts'].iloc[0]['level']}s" for r in results[:1]]
-    heading = f"3. Check {names[0] if names else 'another level'} too"
+    heading = f"4. Check {names[0] if names else 'another level'} too"
     if choice.get("in_short"):
         heading += f": {choice['in_short']}"
     return [f"<h2>{heading}</h2>", f"<h3>{'Why we looked' if results else 'What a check could still change'}</h3>",
@@ -545,7 +604,7 @@ def off_the_line(tuning: dict, results: list[dict], settings: MappingSettings) -
 def levels_detail(tuning: dict, choice: dict, settings: MappingSettings) -> str:
     """The rule for trying a check on a level, and the full numbers of each trial."""
     results = choice.get("results", [])
-    return more("Choice 3: the rule" + (", the ranges and the counts" if results else ""), [
+    return more("Decision 4: the rule" + (", the ranges and the counts" if results else ""), [
         "<p><b>Suggested rule:</b> try a check on a level when a third of what it could fix, in precision or recall, is "
         f"{BAR_GAIN} points or more. Adopt it only if a trial meets our bar and beats a free change of cutoff, and a test on "
         "other organizations also meets the bar.</p>",
@@ -554,41 +613,25 @@ def levels_detail(tuning: dict, choice: dict, settings: MappingSettings) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Choices 4 and 5: which lines of work count
+# Decisions 5 and 6: the deepest level
 # ---------------------------------------------------------------------------
 
-def lines_section(tuning: dict, core: dict, minor: dict, settings: MappingSettings) -> list[str]:
-    """Core lines first, and leaving minor lines out."""
-    lines, checked = tuning["lines"].set_index("version"), settings.checked_level
-    dropped = [f"{name} drops {lines.loc[version, 'dropped']} {checked} matches, {lines.loc[version, 'dropped_right']} of them right."
-               for version, name in ((CORE_FIRST, "Core lines first"), (NO_MINOR, "Leaving out minor lines"))]
-    still_open = {core["status"], minor["status"]} == {OPEN}
-    stands = where_it_stands(core) if core == minor else [
-        "<h3>Where it stands</h3>",
-        *[f"<p><b>Choice {number}, {name}: {choice['status'].lower()}</b>"
-          f"{' (' + choice['decided'] + ')' if choice.get('decided') else ''}. {choice.get('note', '')}</p>"
-          for number, name, choice in ((4, "core lines", core), (5, "minor lines", minor))]]
-    return [f"<h2>4 and 5. Core and minor lines{': these need new labels' if still_open else ''}</h2>",
-            f"<p>{' '.join(dropped)} But today a match counts as right if any one text supports it, even a side activity, so these "
-            "numbers can't show which matches are a main part of an organization's work.</p>", *stands]
+def ask_section(choice: dict, settings: MappingSettings) -> list[str]:
+    """Under which parents Jev is asked about the deepest level, and where the decision stands."""
+    checked, deepest = settings.checked_level, settings.deepest_level_plural
+    where = (f"matched {checked}s only" if settings.deep_pass_from is None
+             else f"every {checked} it scored {settings.deep_pass_from:g} or more")
+    return [f"<h2>5. Which {deepest} do we ask about?</h2>",
+            f"<p>Jev is asked about the {deepest} under {where}. Asking under matched {checked}s only adds depth. Asking more widely "
+            f"could also find {checked}s we missed.</p>", *where_it_stands(choice)]
 
 
-def lines_detail(tuning: dict, settings: MappingSettings) -> str:
-    """Accuracy at each level, and coverage of all organizations, for choices 4 and 5."""
-    rates, lines, checked = tuning["lines_rates"], tuning["lines"].set_index("version"), settings.checked_level
-    html = ["<h3>Core lines first: accuracy at each level</h3>",
-            *compare_versions(rates, METHOD, CORE_FIRST, "All lines count", "Core lines first", settings)]
-    if "matched" in lines:                              # the checker has read every organization
-        now, core = lines.loc[METHOD], lines.loc[CORE_FIRST]
-        rows = [(name, False, share(now[column]), share(core[column])) for name, column in (
-            ("Organizations matched", "matched"), (f"Organizations that reach a {checked}", "reaching"),
-            (f"Funding of organizations that reach a {checked}", "funding"))]
-        html += ["<h3>Core lines first: how many organizations, and how deep</h3>",
-                 paired_bars(f"All {now['n_orgs']:,.0f} organizations", "All lines count", "Core lines first", rows, names=True),
-                 f"<p>Core lines first makes {core['n_matches']:,.0f} {checked} matches in all, against {now['n_matches']:,.0f} now.</p>"]
-    html += ["<h3>Without minor lines: accuracy at each level</h3>",
-             *compare_versions(rates, METHOD, NO_MINOR, "All lines count", "Without minor lines", settings)]
-    return more("Choices 4 and 5 in full", html)
+def keep_section(choice: dict, settings: MappingSettings) -> list[str]:
+    """Which entries of the deepest level are kept, and where the decision stands."""
+    checked, deepest = settings.checked_level, settings.deepest_level_plural
+    return [f"<h2>6. Which {deepest} do we keep?</h2>",
+            f"<p>Under a matched {checked}, we keep the {deepest} Jev scores {settings.deepest_cutoff:g} or more. The checker doesn't "
+            "read them.</p>", *where_it_stands(choice)]
 
 
 # ---------------------------------------------------------------------------
@@ -596,13 +639,13 @@ def lines_detail(tuning: dict, settings: MappingSettings) -> str:
 # ---------------------------------------------------------------------------
 
 def check_choices(tuning: dict, choices: dict, settings: MappingSettings) -> None:
-    """Stop if a choice is missing or has an unknown status, or if the saved numbers are about another band."""
+    """Stop if a decision is missing or has an unknown status, or if the saved numbers are about another band."""
     missing = [name for name in STANDARD_CHOICES if name not in choices]
     if missing:
-        raise ValueError(f"The project's choices leave out {missing}")
+        raise ValueError(f"The project's decisions leave out {missing}")
     unknown = {name: choice["status"] for name, choice in choices.items() if choice["status"] not in STATUSES}
     if unknown:
-        raise ValueError(f"A choice's status can be {STATUSES}, not {unknown}")
+        raise ValueError(f"A decision's status can be {STATUSES}, not {unknown}")
     sample = tuning[SAMPLE_TABLE].iloc[0]
     if (sample["low"], sample["high"]) != tuple(settings.check_band):
         raise ValueError(f"The saved numbers are about the band {sample['low']:g} to {sample['high']:g}, and the settings say "
@@ -629,11 +672,11 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         settings: The taxonomy's settings.
         page: The project's own words for this run, all optional: "progress_url", and "tuning_note" (a sentence or two on what the
             numbers are based on).
-        choices: The project's decisions: one dict for each of STANDARD_CHOICES, then any choices of its own. Each has
+        choices: The project's decisions: one dict for each of STANDARD_CHOICES, then any of its own. Each has
             status (one of STATUSES), and optionally decided (who and when), short (a few words for the table) and note.
             "levels" can also have in_short (the end of its heading), detail (paragraphs for the folded part) and results: one
             dict per trial or test, oldest first, with table (the name it was measured under), heading and note.
-            A choice of the project's own also has question, without, with and text (its section, in HTML).
+            A decision of the project's own also has question, without, with and text (its section, in HTML).
 
     Returns:
         The page's path.
@@ -641,7 +684,7 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
     tuning = read_tuning(folder)
     check_choices(tuning, choices, settings)
     sample = tuning[SAMPLE_TABLE].iloc[0]
-    status = ADOPTED if choices["band"]["status"] == ADOPTED else "Suggested"
+    status = ADOPTED if choices["scores"]["status"] == ADOPTED else "Suggested"
     own = [(number, choice) for number, (name, choice) in enumerate(choices.items(), start=1) if name not in STANDARD_CHOICES]
 
     html = [
@@ -652,22 +695,23 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         headline_tiles(tuning, settings),
         *method_section(tuning, status, settings),
         *choices_table(tuning, choices, settings),
-        *checker_section(tuning, status, choices["checker"], settings),
-        *band_section(tuning, status, choices["band"], settings),
+        *children_section(choices["children"], settings),
+        *scores_section(tuning, status, choices["scores"], settings),
+        *lines_section(tuning, choices["lines"], settings),
         *levels_section(tuning, choices["levels"], settings),
-        *lines_section(tuning, choices["core lines"], choices["minor lines"], settings),
-        f"<h2>6. Where we ask about {settings.deepest_level_plural}</h2>", *where_it_stands(choices["deepest"])[1:],
+        *ask_section(choices["ask"], settings),
+        *keep_section(choices["keep"], settings),
         *[part for number, choice in own
           for part in (f"<h2>{number}. {choice['question']}</h2>", choice["text"], *where_it_stands(choice))],
         "<h2>More detail</h2>",
         more("Words used here", [terms(sample)]),
         rules_detail(tuning, status, settings),
         band_detail(tuning, settings),
-        levels_detail(tuning, choices["levels"], settings),
         lines_detail(tuning, settings),
+        levels_detail(tuning, choices["levels"], settings),
         "<p class='sub'>The mistakes that remain, and their causes, are in Reports 3 and 4.</p>",
         written_by("tuning_report.py")]
-    search = (f"Tuning report for the {settings.taxonomy_name} mapping: the method, every choice that led to it, and what each "
-              "one gains or costs.")
+    search = (f"Tuning report for the {settings.taxonomy_name} mapping: the method, the six decisions behind it, and what "
+              "each one gains or costs.")
     return write_page(html, f"{settings.project} Tuning Report", search, out_folder, PAGE_FILE,
                       style=HEADLINE_STYLE + TUNING_STYLE)

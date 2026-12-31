@@ -104,7 +104,7 @@ def load_full_run(folder: Path, settings: MappingSettings) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Choice 1: the checker against Jev alone
+# Decision 2: the checker against Jev alone
 # ---------------------------------------------------------------------------
 
 def measure_method(sample: dict, matched: np.ndarray, sources: dict, settings: MappingSettings) -> dict[str, pd.DataFrame]:
@@ -130,7 +130,7 @@ def measure_method(sample: dict, matched: np.ndarray, sources: dict, settings: M
 
 
 # ---------------------------------------------------------------------------
-# Choice 1, the alternative: rules without a checker
+# Decision 2, the alternative: rules without a checker
 # ---------------------------------------------------------------------------
 
 def measure_rules(sample: dict, halves: np.ndarray, settings: MappingSettings) -> dict[str, pd.DataFrame]:
@@ -141,7 +141,7 @@ def measure_rules(sample: dict, halves: np.ndarray, settings: MappingSettings) -
 
 
 # ---------------------------------------------------------------------------
-# Choice 2: which scores the checker reads
+# Decision 2: which scores the checker reads
 # ---------------------------------------------------------------------------
 
 def measure_bands(sample: dict, checks: pd.DataFrame, costs: pd.DataFrame, halves: np.ndarray, run: dict,
@@ -171,7 +171,7 @@ def measure_bands(sample: dict, checks: pd.DataFrame, costs: pd.DataFrame, halve
 
 
 # ---------------------------------------------------------------------------
-# Choice 3: a check on another level
+# Decision 4: a check on another level
 # ---------------------------------------------------------------------------
 
 def measure_levels(sample: dict, matched: np.ndarray, settings: MappingSettings) -> dict[str, pd.DataFrame]:
@@ -297,7 +297,7 @@ def level_check(sample: dict, matched: np.ndarray, trial: dict, run: dict,
 
 
 # ---------------------------------------------------------------------------
-# Choices 4 and 5: which lines of work count
+# Decision 3: which lines of work count
 # ---------------------------------------------------------------------------
 
 def core_lines_first(matched: np.ndarray, d: dict, kind: pd.Series) -> np.ndarray:

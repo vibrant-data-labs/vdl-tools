@@ -265,10 +265,10 @@ when other organizations were drawn. On all organizations both rules pick 0.2 in
 - The rule doesn't look at cost. `floor_steps` and `full_run_costs` show it, and the project lead can still stop at a higher floor.
 - The engine suggests the band picked on all organizations. One Earth's old script took the one picked on the most halves.
 
-**The Tuning Report follows the choices (built 2026-12-27; Eric approved the layout on a mock-up).** A tuning run is a series of choices, and each one
-can lead to the next. So the report has one section per choice, and a choice keeps its section and its number as it moves on:
+**The Tuning Report follows the six decisions (built 2026-12-27; reordered by the six decisions 2026-12-31).** A tuning run is a series
+of decisions, and each one can lead to the next. So the report has one section per decision, which keeps its place as it moves on:
 
-| Part of a choice's section | Written when | What it shows |
+| Part of a decision's section | Written when | What it shows |
 | -- | -- | -- |
 | Why we looked | The question comes up | The chart that raised it, and what we expected |
 | What we found | A trial, a test or a measurement is done | One chart per trial or test: precision and recall of every option, the free ones included, and whether it meets the bar. The ranges, counts and costs are in the fold |
@@ -276,16 +276,16 @@ can lead to the next. So the report has one section per choice, and a choice kee
 
 - **Nothing is replaced.** A result goes below the chart that led to it. That chart stays in the main part, even when the
   answer came out differently from what we expected.
-- **One table lists every choice** with its two options, precision, recall, cost and status. It comes right after the method.
+- **One table lists every decision** with its two options, precision, recall, cost and status. It comes right after the method.
 - **Every project starts with the same six decisions, in the same order** (2026-12-30): they are listed in
-  [the steps of an improvement run](TAXONOMY_MAPPING_ENGINE.md#an-improvement-run-step-by-step). New ones are added at the end.
-  *Not built yet: the report still uses its earlier list of questions.*
+  [the steps of an improvement run](TAXONOMY_MAPPING_ENGINE.md#an-improvement-run-step-by-step). A project's
+  own decisions come after them.
 - **The numbers of each step are saved in the run's folder** (`tuning/`) when it is measured, by `tuning_measures.py`. A saved
   step is not measured again unless it is named in `again`, so the chart stays the same after the method has changed. If the
   settings name another band than the saved numbers, Report 2 stops and says what to measure again.
 - **Only the words are typed**, in each project's `tuning_choices.py`: status, who decided and when, and notes.
-- **To record a decision,** change that choice's words. To add a trial or a test of a check on another level, add one entry to
-  `level_checks` and one to the choice's results.
+- **To record a decision,** change its words. To add a trial or a test of a check on another level, add one entry to
+  `level_checks` and one to the decision's results.
 - **Headings follow the numbers.** "No rule without it does as well" appears only when that is true.
 - **It works before the mapping is finished,** once Jev has scored every text. Only the coverage of all organizations is left out.
 - **Checked:** One Earth's page gives the mock-up's numbers. The one difference is the Sub-Pillar check's full-run cost, $137
@@ -351,7 +351,6 @@ a rule of thumb from one trial (Eric, 2026-12-27).
 - The two tables, filled from the run record, the saved measurements and each project's `tuning_choices.py`.
 - A page that shows the three prompts side by side, with who approved them and when. Drawdown's old `instructions.html` is a start.
 - The check that listing the children doesn't narrow the models (decision 1).
-- The six decisions as the Tuning Report's sections.
 
 ### Results and what is left
 
