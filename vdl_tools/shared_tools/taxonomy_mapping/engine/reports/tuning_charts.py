@@ -288,10 +288,14 @@ def scatter(rules: pd.DataFrame, bands: pd.DataFrame, points: list[tuple], limit
     up = "".join(f"<u style='top:{y(v):.2f}%'></u><em class='y' style='top:{y(v):.2f}%'>{v}%</em>"
                  for v in np.arange(100, bottom - 1, -tick))
     across = "".join(f"<em class='x' style='left:{x(v):.2f}%'>{v}%</em>" for v in np.arange(left, right + 1, tick))
-    dots = "".join(dot(r.recall, r.precision, 9, BLUE,
-                       f"Checker reads Jev scores {r.floor:g} to {r.top:g}: {r.precision:.0f}% right, {r.recall:.0f}% found") for r in bands.itertuples())
+
+    def result(r):
+        return f"{r.precision:.0f}% right, {r.recall:.0f}% found"
+
+    dots = "".join(dot(r.recall, r.precision, 9, BLUE, f"Checker reads Jev scores {r.floor:g} to {r.top:g}: {result(r)}")
+                   for r in bands.itertuples())
     if "start" in rules:
-        dots += "".join(dot(r.recall, r.precision, 7, "#999", f"Free: Jev scores of {r.start:g} or more: {r.precision:.0f}% right, {r.recall:.0f}% found")
+        dots += "".join(dot(r.recall, r.precision, 7, "#999", f"Free: Jev scores of {r.start:g} or more: {result(r)}")
                         for r in near.itertuples())
         # every other rule's Jev score, below its dot
         dots += "".join(score(r.recall, r.precision, r.start, "#666") for r in near.sort_values("start").iloc[::2].itertuples())

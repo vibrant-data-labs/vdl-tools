@@ -163,11 +163,11 @@ def measure_bands(sample: dict, checks: pd.DataFrame, costs: pd.DataFrame, halve
     suggested = band_choice.suggest_band(sample, tried, halves, settings)
     pick = pd.DataFrame([{"floor": suggested["band"][0], "top": suggested["band"][1], "meets_bar": suggested["meets_bar"]}])
     everything = replace(settings, check_band=(min(band_choice.FLOORS), band_choice.CHECK_ALL))
-    yes, top = checker_yes(sample, checks, everything), settings.check_band[1]
+    yes, top = checker_yes(sample, checks, everything), settings.check_band[1]         # the method's top
     versions = {name: to_orgs(three_zone_rule(sample, yes, replace(settings, check_band=band)), sample)
                 for name, band in ((NARROWEST, (max(band_choice.FLOORS), top)), (METHOD, settings.check_band))}
-    return {"bands": bands, "bands_rates": rates_by_level(versions, sample), "bands_steps": band_choice.floor_steps(tried, settings.check_band[1], prices),
-            "bands_picks": suggested["picks"], "bands_suggested": pick}
+    return {"bands": bands, "bands_rates": rates_by_level(versions, sample),
+            "bands_steps": band_choice.floor_steps(tried, top, prices), "bands_picks": suggested["picks"], "bands_suggested": pick}
 
 
 # ---------------------------------------------------------------------------

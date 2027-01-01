@@ -60,6 +60,7 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.rule_search import (
     BAR_GAIN,
     BAR_LOSS,
     PLAIN,
+    reaches_bar,
 )
 from vdl_tools.shared_tools.taxonomy_mapping.engine.band_choice import SHARE_FOUND
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings
@@ -77,11 +78,11 @@ from vdl_tools.shared_tools.taxonomy_mapping.engine.tuning_measures import (
 
 PAGE_FILE = "report2_tuning_report.html"
 
-# The six decisions every tuning has, in this order. A project's own decisions come after them
+# The six decisions every tuning has, in this order
 #   children: list the deepest level's entries in the prompts?      levels: do the levels above need a checker?
 #   scores:   which scores does the checker read, if any?           ask:    under which parents do we ask about the deepest level?
 #   lines:    leave out some lines of work?                         keep:   which of the deepest level's entries do we keep?
-STANDARD_CHOICES = ("children", "scores", "lines", "levels", "ask", "keep")
+DECISIONS = ("children", "scores", "lines", "levels", "ask", "keep")
 ADOPTED, TURNED_DOWN, OPEN, NOT_MEASURED = STATUSES = ("Adopted", "Turned down", "Open", "Not measured yet")
 
 LITTLE = 2                                   # reading lower "finds little" if it adds fewer points of recall than this
@@ -257,9 +258,7 @@ def choices_table(tuning: dict, choices: dict, settings: MappingSettings) -> lis
         "levels": [level_row],
         "ask": [[f"Which {deepest} do we ask about?", *ask, "", "", ""]],
         "keep": [[f"Which {deepest} do we keep?", f"Those Jev scores {settings.deepest_cutoff:g} or more",
-                  "The checker reads the unsure ones", "", "", ""]],
-        **{name: [[choice["question"], choice["without"], choice["with"], "", "", ""]]
-           for name, choice in choices.items() if name not in STANDARD_CHOICES}}
+                  "The checker reads the unsure ones", "", "", ""]]}
     headings = ["Decision", "Without the change", "With the change", "Precision", "Recall", "Total checker cost, full run",
                 "Where it stands"]
     html = "".join(f"<th>{heading}{mini_axis(axis) if heading in ('Precision', 'Recall') else ''}</th>" for heading in headings)
@@ -325,8 +324,7 @@ def checker_part(tuning: dict, status: str, settings: MappingSettings) -> list[s
 
     # rules without the checker that reach the bar at the checked level, on the organizations they were picked on
     up, found = rules[f"{checked} precision"] - jev["precision"], rules[f"{checked} recall"] - jev["recall"]
-    n_reach = int((((up >= BAR_GAIN) & (found >= -BAR_LOSS)) | ((found >= BAR_GAIN) & (up >= -BAR_LOSS))
-                   | ((up > 0) & (found > 0) & (up + found >= BAR_BOTH))).sum())
+    n_reach = int(reaches_bar(up, found).sum())
     n_held = int(tuning["rules_held_out"]["meets_bar"].sum())
     reach_words = (f" {n_reach:,} rules without the checker reach it here, on the organizations they were picked on. On other "
                    f"organizations, and counting the other levels, {n_held if n_held else 'none'} did." if n_reach else "")
@@ -413,7 +411,8 @@ def scores_section(tuning: dict, status: str, choice: dict, settings: MappingSet
             tradeoff_rows("Reads from", "Checker cost, all organizations", rows, start, most),
             f"<h3>Where it stops reading and accepts, from {low:g}</h3>",
             "<p>Our rule takes the one that finds the most right matches without clearly losing precision: "
-            f"{tuning['bands_suggested'].iloc[0]['top']:g}. Accepting from {earlier['top']:g} gives {earlier['precision']:.1f}% right and {earlier['recall']:.1f}% found, against "
+            f"{tuning['bands_suggested'].iloc[0]['top']:g}. Accepting from {earlier['top']:g} gives "
+            f"{earlier['precision']:.1f}% right and {earlier['recall']:.1f}% found, against "
             f"{now['precision']:.1f}% and {now['recall']:.1f}% from {high:g}. Never accepting unread: {never['precision']:.1f}% and "
             f"{never['recall']:.1f}%, for ${never['usd'] - now['usd']:,.0f} more.</p>",
             tradeoff_rows("Accepts from", "Checker cost, all organizations", top_rows, start, most),
@@ -429,6 +428,7 @@ def band_detail(tuning: dict, settings: MappingSettings) -> str:
     highest, lowest = bands["floor"].max(), bands["floor"].min()
     differs = (rule_pick["floor"], rule_pick["top"]) != (low, high)
 
+    tops_picked = " and ".join(f"{n} picked {top:g}" for top, n in picks["top"].value_counts().sort_index().items())
     longest = max((steps["extra_right"] + steps["extra_wrong"]).max(), 1)
     step_rows = []
     for r in steps.itertuples():
@@ -444,9 +444,8 @@ def band_detail(tuning: dict, settings: MappingSettings) -> str:
         f"{rule_pick['floor']:g} to {rule_pick['top']:g}." + (f" The range in use is {low:g} to {high:g}." if differs else "") + "</p>",
         f"<p>We also chose the range on {len(picks)} random halves of the organizations and measured each on the other half. "
         f"{(picks['floor'] == low).sum()} of the {len(picks)} picked {low:g} as the bottom. For the top, "
-        f"{' and '.join(f'{n} picked {top:g}' for top, n in picks['top'].value_counts().sort_index().items())}. On average {picks[precision].mean():.1f}% "
-        f"of matches were right and {picks[recall].mean():.1f}% were found. Against Jev alone this "
-        f"{'meets' if rule_pick['meets_bar'] else 'does not meet'} our bar.</p>",
+        f"{tops_picked}. On average {picks[precision].mean():.1f}% of matches were right and {picks[recall].mean():.1f}% were "
+        f"found. Against Jev alone this {'meets' if rule_pick['meets_bar'] else 'does not meet'} our bar.</p>",
         "<h3>What each step down adds</h3>",
         key([("Right matches", RIGHT_COLOR, ""), ("Wrong matches", FIX_COLOR, "")]),
         paired_bars("Step", "Matches each step adds", "Share of the extra right matches found so far, and what each new one cost",
@@ -530,8 +529,10 @@ def result_charts(tuning: dict, results: list[dict], settings: MappingSettings) 
             reads = f", Jev scores {facts['low']:g} to {facts['high']:g}" if version == WITH_CHECK else ""
             dots.append((recall, precision, size, color, f"{name}{reads}: {precision:.0f}% right, {recall:.0f}% found", name, style))
         now = {m: value(rates, METHOD, level, m) for m in ("precision", "recall")}
-        charts += (f"<div><h3>{result['heading']}: {facts['n_orgs']} organizations</h3>"
-                   f"{scatter(free, check.rename(columns={'start': 'floor'}).assign(top=facts['high']), dots, limits, bar_zone(now, limits[1]))}<p>{result_words(rates, facts)}</p></div>")
+        check = check.rename(columns={"start": "floor"}).assign(top=facts["high"])
+        chart = scatter(free, check, dots, limits, bar_zone(now, limits[1]))
+        charts += (f"<div><h3>{result['heading']}: {facts['n_orgs']} organizations</h3>{chart}"
+                   f"<p>{result_words(rates, facts)}</p></div>")
 
     free_meets = any(tuning[f"{result['table']}_facts"].iloc[0]["free_meets_bar"] for result in results)
     return ["<h3>What we found</h3>",
@@ -540,7 +541,8 @@ def result_charts(tuning: dict, results: list[dict], settings: MappingSettings) 
             key([("Free instead: one Jev cutoff (numbers: the cutoff)", "#999", "round"),
                  (f"{level} check (it reads Jev scores from the number shown up to {facts['high']:g})", BLUE, "round")]),
             f"<div class='two'>{charts}</div>",
-            f"<p>Changes are in points, with the 95% range in brackets. {'A' if free_meets else 'No'} free cutoff we tried meets our bar. {BAR_WORDS}</p>"]
+            f"<p>Changes are in points, with the 95% range in brackets. {'A' if free_meets else 'No'} free cutoff we tried meets "
+            f"our bar. {BAR_WORDS}</p>"]
 
 
 def levels_section(tuning: dict, choice: dict, settings: MappingSettings) -> list[str]:
@@ -639,10 +641,9 @@ def keep_section(choice: dict, settings: MappingSettings) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def check_choices(tuning: dict, choices: dict, settings: MappingSettings) -> None:
-    """Stop if a decision is missing or has an unknown status, or if the saved numbers are about another band."""
-    missing = [name for name in STANDARD_CHOICES if name not in choices]
-    if missing:
-        raise ValueError(f"The project's decisions leave out {missing}")
+    """Stop if the decisions are not the six, if one has an unknown status, or if the saved numbers are about another band."""
+    if set(choices) != set(DECISIONS):
+        raise ValueError(f"The project's decisions should be {DECISIONS}, not {tuple(choices)}")
     unknown = {name: choice["status"] for name, choice in choices.items() if choice["status"] not in STATUSES}
     if unknown:
         raise ValueError(f"A decision's status can be {STATUSES}, not {unknown}")
@@ -672,11 +673,10 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         settings: The taxonomy's settings.
         page: The project's own words for this run, all optional: "progress_url", and "tuning_note" (a sentence or two on what the
             numbers are based on).
-        choices: The project's decisions: one dict for each of STANDARD_CHOICES, then any of its own. Each has
-            status (one of STATUSES), and optionally decided (who and when), short (a few words for the table) and note.
+        choices: The project's decisions: one dict for each of DECISIONS. Each has status (one of STATUSES), and
+            optionally decided (who and when), short (a few words for the table) and note.
             "levels" can also have in_short (the end of its heading), detail (paragraphs for the folded part) and results: one
             dict per trial or test, oldest first, with table (the name it was measured under), heading and note.
-            A decision of the project's own also has question, without, with and text (its section, in HTML).
 
     Returns:
         The page's path.
@@ -685,7 +685,6 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
     check_choices(tuning, choices, settings)
     sample = tuning[SAMPLE_TABLE].iloc[0]
     status = ADOPTED if choices["scores"]["status"] == ADOPTED else "Suggested"
-    own = [(number, choice) for number, (name, choice) in enumerate(choices.items(), start=1) if name not in STANDARD_CHOICES]
 
     html = [
         back_link(page.get("progress_url")),
@@ -701,8 +700,6 @@ def build_report(folder: Path, out_folder: Path, settings: MappingSettings, page
         *levels_section(tuning, choices["levels"], settings),
         *ask_section(choices["ask"], settings),
         *keep_section(choices["keep"], settings),
-        *[part for number, choice in own
-          for part in (f"<h2>{number}. {choice['question']}</h2>", choice["text"], *where_it_stands(choice))],
         "<h2>More detail</h2>",
         more("Words used here", [terms(sample)]),
         rules_detail(tuning, status, settings),

@@ -272,14 +272,14 @@ of decisions, and each one can lead to the next. So the report has one section p
 | -- | -- | -- |
 | Why we looked | The question comes up | The chart that raised it, and what we expected |
 | What we found | A trial, a test or a measurement is done | One chart per trial or test: precision and recall of every option, the free ones included, and whether it meets the bar. The ranges, counts and costs are in the fold |
-| Where it stands | Every time | Open, tried, tested, adopted or turned down; who decided, and when |
+| Where it stands | Every time | Adopted, turned down, open or not measured yet; who decided, and when |
 
 - **Nothing is replaced.** A result goes below the chart that led to it. That chart stays in the main part, even when the
   answer came out differently from what we expected.
 - **One table lists every decision** with its two options, precision, recall, cost and status. It comes right after the method.
 - **Every project starts with the same six decisions, in the same order** (2026-12-30): they are listed in
-  [the steps of an improvement run](TAXONOMY_MAPPING_ENGINE.md#an-improvement-run-step-by-step). A project's
-  own decisions come after them.
+  [the steps of an improvement run](TAXONOMY_MAPPING_ENGINE.md#an-improvement-run-step-by-step). Report 2 stops if a project
+  leaves one out or adds another.
 - **The numbers of each step are saved in the run's folder** (`tuning/`) when it is measured, by `tuning_measures.py`. A saved
   step is not measured again unless it is named in `again`, so the chart stays the same after the method has changed. If the
   settings name another band than the saved numbers, Report 2 stops and says what to measure again.

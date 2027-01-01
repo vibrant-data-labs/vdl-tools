@@ -23,7 +23,7 @@ import pandas as pd
 from vdl_tools.shared_tools.taxonomy_mapping.engine.band_checker import run_checker
 from vdl_tools.shared_tools.taxonomy_mapping.engine.inputs import UNIT_ID
 from vdl_tools.shared_tools.taxonomy_mapping.engine.match_rules import checker_yes, plain_cutoff_rule, three_zone_rule
-from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import SEED, middle_95, to_orgs
+from vdl_tools.shared_tools.taxonomy_mapping.engine.reports.measures import SEED, to_orgs
 from vdl_tools.shared_tools.taxonomy_mapping.engine.rule_search import match_counts, meets_bar, summary
 from vdl_tools.shared_tools.taxonomy_mapping.engine.settings import MappingSettings, TuningSettings
 
@@ -173,22 +173,15 @@ def floor_steps(tried: dict, top: float, prices: tuple[float, float]) -> pd.Data
     Each step down of the floor, on the whole sample, with the top fixed.
 
     Returns:
-        DataFrame with floor, from_floor, extra_calls, extra_read, extra_right (with right_lo and right_hi, the 95%
-        range from resampling organizations), extra_wrong, usd_per_right, and share_found (of the extra right matches
-        that the lowest floor finds; the rule picks the first floor with SHARE_FOUND).
+        DataFrame with floor, from_floor, extra_right, extra_wrong, usd_per_right, and share_found (of the extra right
+        matches that the lowest floor finds; the rule picks the first floor with SHARE_FOUND).
     """
-    n = len(tried[(FLOORS[0], top)]["calls"])
-    draws = np.random.default_rng(SEED).integers(0, n, (N_RESAMPLES, n))
     rows = []
     for above, below in zip(FLOORS[:-1], FLOORS[1:]):
         a, b = tried[(above, top)], tried[(below, top)]
-        extra_right = right_matches(b) - right_matches(a)
-        n_right, n_matches = extra_right.sum(), (matches(b) - matches(a)).sum()
+        n_right, n_matches = (right_matches(b) - right_matches(a)).sum(), (matches(b) - matches(a)).sum()
         n_calls, n_read = (b["calls"] - a["calls"]).sum(), (b["read"] - a["read"]).sum()
-        right_lo, right_hi = middle_95(extra_right[draws].sum(axis=1))
-        rows.append({"floor": below, "from_floor": above, "extra_calls": int(n_calls), "extra_read": int(n_read),
-                     "extra_right": int(n_right), "right_lo": right_lo, "right_hi": right_hi,
-                     "extra_wrong": int(n_matches - n_right),
+        rows.append({"floor": below, "from_floor": above, "extra_right": int(n_right), "extra_wrong": int(n_matches - n_right),
                      "usd_per_right": (prices[0] * n_calls + prices[1] * n_read) / n_right if n_right > 0 else np.nan})
     steps = pd.DataFrame(rows)
     steps["share_found"] = steps["extra_right"].cumsum() / steps["extra_right"].sum()

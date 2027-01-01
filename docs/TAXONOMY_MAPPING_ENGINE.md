@@ -231,7 +231,7 @@ What to redo after each change, and how the run is tracked, is in the
 | Map | One entry point for a pipeline | engine: `run_mapping.py`, `run_record.py` | VIB-296 |
 | All | Quote-and-cap guard on every paid step | engine: `paid_steps.py` | VIB-295 |
 | Tune | Samples, labellers, rule search, the checker's band | engine: `samples.py`, `labeller.py`, `deepest_labeller.py`, `rule_search.py`, `band_choice.py`, `tuning_measures.py` | VIB-293 |
-| Tune | Roll-up: every line of work, or core first | none yet; "core first" is in `activity_jev/activities.py`, in vdl-tools' git history at `67823a7` | VIB-293 |
+| Tune | Roll-up: every line of work, or core first | engine: compared in `tuning_measures.py` and shown in Report 2. The export uses every line | VIB-293 |
 | Tune | Taxonomy review | `taxonomy_review_inputs.py`, `_findings.py`, `_report.py` | VIB-203 |
 | Tune | Carry forward earlier labels | none yet (method Part C, untested) | VIB-302 |
 | Tune | Children in a parent's question, as a setting | engine setting `children_in_question`; Drawdown's test is `activity_examples_test.py`, in its git history | VIB-305 |

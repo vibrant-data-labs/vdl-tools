@@ -115,17 +115,16 @@ def run_with_labels(taxonomy, settings, make_scores, tmp_path, monkeypatch):
     return folder, {"labels": [labels], "checks": checks / "checks.parquet"}
 
 
-CHOICES = {name: {"status": "Open"} for name in tuning_report.STANDARD_CHOICES}
+CHOICES = {name: {"status": "Open"} for name in tuning_report.DECISIONS}
 
 
 def test_report_2_before_the_mapping_is_finished(run_with_labels, settings, tmp_path):
     folder, sources = run_with_labels
     tuning_measures.measure_tuning(folder, sources, settings)
-    own = {"question": "A question of our own?", "without": "No", "with": "Yes", "text": "<p>Why.</p>", "status": "Turned down"}
-    page = tuning_report.build_report(folder, tmp_path / "out", settings, {}, {**CHOICES, "own": own}).read_text()
-    assert "Suggested: Jev scores every pair" in page and "7. A question of our own?" in page
+    page = tuning_report.build_report(folder, tmp_path / "out", settings, {}, CHOICES).read_text()
+    assert "Suggested: Jev scores every pair" in page
     # the six decisions come in order, each with its own section
-    starts = [page.index(f"<h2>{number}. ") for number in range(1, 8)]
+    starts = [page.index(f"<h2>{number}. ") for number in range(1, 7)]
     assert starts == sorted(starts)
     # one cutoff of 0.5 already finds exactly the right matches here, so the page must not claim otherwise
     assert "some rules without it do as well" in page and "no rule without it" not in page
@@ -148,8 +147,10 @@ def test_report_2_stops_on_unclear_choices_or_another_band(run_with_labels, sett
     folder, sources = run_with_labels
     tuning_measures.measure_tuning(folder, sources, settings)
     build = lambda choices, s=settings: tuning_report.build_report(folder, tmp_path / "out", s, {}, choices)  # noqa: E731
-    with pytest.raises(ValueError, match="leave out"):
+    with pytest.raises(ValueError, match="decisions should be"):
         build({"scores": {"status": "Open"}})
+    with pytest.raises(ValueError, match="decisions should be"):
+        build({**CHOICES, "lines of work": {"status": "Open"}})
     with pytest.raises(ValueError, match="status can be"):
         build({**CHOICES, "scores": {"status": "adopted"}})
     with pytest.raises(ValueError, match="band 0.2 to 0.85"):

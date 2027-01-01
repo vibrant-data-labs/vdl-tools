@@ -157,12 +157,20 @@ def summary(counts: np.ndarray, n_orgs: float, settings: MappingSettings) -> pd.
     return pd.DataFrame(out)
 
 
+def reaches_bar(precision, recall):
+    """Whether a change in precision and recall, in points, is large enough for the bar. Numbers, or a column of each."""
+    one_up = ((precision >= BAR_GAIN) & (recall >= -BAR_LOSS)) | ((recall >= BAR_GAIN) & (precision >= -BAR_LOSS))
+    both_up = (precision > 0) & (recall > 0) & (precision + recall >= BAR_BOTH)
+    return one_up | both_up
+
+
 def meets_bar(change: pd.Series, settings: MappingSettings, level: str | None = None) -> bool:
-    """Whether a change at ``level`` (None: the checked level) meets the agreed bar. In points, with ``summary``'s columns."""
+    """
+    Whether a change at ``level`` (None: the checked level) meets the agreed bar: large enough there, and no other level loses
+    too much. ``change`` is in points, with ``summary``'s columns.
+    """
     level = level or settings.checked_level
-    precision, recall = change[f"{level} precision"], change[f"{level} recall"]
-    better = ((recall >= BAR_GAIN and precision >= -BAR_LOSS) or (precision >= BAR_GAIN and recall >= -BAR_LOSS)
-              or (precision > 0 and recall > 0 and precision + recall >= BAR_BOTH))
+    better = reaches_bar(change[f"{level} precision"], change[f"{level} recall"])
     elsewhere = [f"{other} {measure}" for other in settings.levels if other != level for measure in ("precision", "recall")]
     return bool(better and change[[*elsewhere, "organizations matched"]].min() >= -BAR_ELSEWHERE)
 
