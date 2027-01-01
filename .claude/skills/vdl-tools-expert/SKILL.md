@@ -146,11 +146,10 @@ Activity extraction is a sharp case (2026-12-12). Any edit to an extraction prom
 text or schema re-extracts every organization, and the new activity wording no longer
 matches existing Jev scores, labels or checker answers. That is why
 `GENERAL_EXTRACTION_PROMPT_V2` sits beside v1 instead of replacing it (a test pins v1's
-hash). Likewise, the fields written into the Jev text (`STATE_FIELDS` in
-`taxonomy_mapping/activity_jev/activities.py`; drawdown and oneearth keep their own
-copies) are part of every `cache_id`. Adding, removing or relabelling one re-scores
-every activity. v2 extractions use `STATE_FIELDS_V2` (`subject` in place of `sector`,
-plus `who_it_serves` and `geography`, last, in that order).
+hash). Likewise, the fields written into the Jev text (`STATE_FIELDS_V2` in
+`taxonomy_mapping/engine/inputs.py`) are part of every text's cache key. Adding, removing
+or relabelling one re-scores every activity. Compared with v1, they have `subject` in place
+of `sector`, plus `who_it_serves` and `geography`, last, in that order.
 
 v2's `subject` is not a stable exact string, and `specificity` flips on borderline rows
 (2026-12-12, two v2 runs on the 153-organization seed-42 cohort, frozen inputs, 430

@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 
 from vdl_tools.shared_tools.parquet_cache import read_dataframe
-from vdl_tools.shared_tools.taxonomy_mapping.activity_jev.activities import STATE_FIELDS_V2
 
 # A text's id is "<uid>#d<index>" for a line of work from the first extraction pass, "<uid>#f<index>" for
 # one from the description fallback, and "<uid>#description" for a description. The ids are part of the
@@ -27,6 +26,20 @@ DESCRIPTION_SUFFIX = "description"
 
 # The extraction's second pass, on the description of organizations whose website gave nothing
 FALLBACK = "description fallback"
+
+# The fields of a line of work that Jev reads, in order, with their labels. The names are those of the v2
+# extraction prompt. Any change here changes every text, so everything is paid for and scored again.
+# `specificity` is left out: it is only for reports.
+STATE_FIELDS_V2 = {
+    "activity": "Activity",
+    "what_happens": "What happens",
+    "subject": "Subject",
+    "aim": "Aim",
+    "methods": "Methods",
+    "who_carries_it_out": "Who carries it out",
+    "who_it_serves": "Who it serves",
+    "geography": "Geography",
+}
 
 POOL_COLUMNS = ["uid", "Organization", "Org Type", "Description", "Funding", "Website"]
 
