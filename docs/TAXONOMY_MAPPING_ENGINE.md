@@ -254,7 +254,7 @@ checked by running it, not by ticking off ported files.
 | **A. Update run works, on One Earth** | An update run with no new organizations rebuilds One Earth's 16 Dec export from vdl-tools with no differences, and Report 3 with the same numbers (its layout is new). Report 3 includes the comparison with the previous run. | VIB-301 (PR #273 cleanup), VIB-290 (design note), VIB-295 (quote-and-cap guard), VIB-291 (inputs, full pass, deep pass as is), VIB-292 (checker, export), VIB-296 (run entry point), VIB-286 (standard comparison), VIB-294 (Reports 1, 3, 4), VIB-297 (One Earth onto the engine), VIB-304 (assessment in an update run) |
 | **B. Drawdown on the same engine** | Drawdown's 14 Dec export rebuilds exactly, Report 3 has the same numbers, and both repos' own copies are deleted | VIB-306 (Drawdown onto the engine), VIB-284 (fresh-eye review of the reports), VIB-308 (copy a finished run to S3) |
 | **C. Improve-and-re-tune run works** | An improve run reviews the taxonomy, reuses earlier scores and labels where nothing changed, asks each method choice again, re-tunes, tests once, and ends in the same assessment | VIB-293 (tuning toolkit), VIB-302 (carry labels forward), VIB-203 (taxonomy review), VIB-307 (Reports 0 and 2), VIB-303 (deep-pass strategy), VIB-280 (checker for the deepest level), VIB-281 ("minor" lines of work), VIB-305 (children in a parent's question) |
-| **D. Climate Landscape switches over** | Climate Landscape maps new organizations through the engine, against an agreed bar, and the LLM walk is removed | VIB-289 (the bar), VIB-298 (side-by-side run), VIB-299 (switch-over) |
+| **D. Climate Landscape switches over** | Climate Landscape maps new organizations through the engine, against an agreed bar, the LLM walk is removed, and Zein's draft (climate-landscape #73) is moved to the engine or closed | VIB-289 (the bar), VIB-298 (side-by-side run), VIB-299 (switch-over) |
 | **E. Skill and docs** | A new project can set up a mapping from the skill and a settings file alone | VIB-300 (skill moves to vdl-tools), VIB-231 with VIB-227 to VIB-230 (guidance for new projects), VIB-212 (how lessons get back into the skill) |
 
 **The steps of phase A.** Each one ends with a check against One Earth's stored 16 December run. The checks
@@ -316,6 +316,15 @@ checker answers, so they cost nothing. Any step of $1 or more waits for approval
 Step 8 doesn't depend on the others. A checker for the deepest level (VIB-280) is left out for now: that level
 doesn't move funding, and a full run would need about 100,000 calls. Phase C ends with the tools checked on December's data. The first real
 improve run is a separate decision, with its own quote.
+
+**Phase D: start from Zein's draft, climate-landscape #73** (Eric, 2027-01-01). Climate Landscape will use this engine. The draft does
+the same job with the October mapper (`activity_jev`), which was deleted on 2027-01-01 (#279), so it can't run on today's vdl-tools. Before
+building anything, go through it with Zein:
+
+- **Replace:** its calls to `activity_jev` with the engine.
+- **Look at keeping:** One Earth and Drawdown can each run alone; results go to a separate folder until they are approved; files keep the
+  names and columns the dashboard reads; and its tests.
+- **Then:** update the draft or close it, so that only one version is left.
 
 **Phase E: the skill moves here, then one cleanup of the docs** (Eric, 2026-12-31). The skill began in the drawdown repo, but it
 is for any taxonomy, so it should live with the engine (VIB-300). When the engine is finished, one cleanup leaves the smallest set
