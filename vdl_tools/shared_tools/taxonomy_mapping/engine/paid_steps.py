@@ -54,6 +54,13 @@ BATCH_SIZE = 200
 # A step that costs less than this in all runs without approval (Eric, 2026-12-26)
 SMALL_STEP_USD = 1.00
 
+# Asks the Vercel gateway to use Claude's prompt cache, so the instructions cost less after the first call.
+# It is part of the cache's key, like every option of a call.
+GATEWAY_CACHING = {"providerOptions": {"gateway": {"caching": "auto"}}}
+
+# For the quotes: characters per token for Claude
+CHARS_PER_TOKEN = 3.0
+
 # Requests per cache lookup, so one database query never holds a whole run's texts.
 LOOKUP_SIZE = 5000
 
@@ -77,6 +84,30 @@ def token_cost(price: dict, plain_input: float = 0, output: float = 0,
     """Dollars for these token counts at ``price`` (one entry of ``PRICES``)."""
     return (plain_input * price["input"] + output * price["output"]
             + cache_read * price["cache_read"] + cache_write * price["cache_write"]) / 1e6
+
+
+def quote_claude_calls(requests: dict[str, str], instructions: str, output_tokens: dict[str, float],
+                       price: dict) -> dict[str, float]:
+    """
+    What each call to a Claude model is expected to cost, when all of them start with the same instructions.
+
+    The first call writes the instructions to the model's prompt cache and the others read them. The
+    gateway writes every request to it as well, so the requests are priced as cache writes.
+
+    Parameters:
+        requests: {request id: text}, without the instructions.
+        instructions: The fixed first part of every call.
+        output_tokens: {request id: the output tokens expected}.
+        price: The model's entry in PRICES.
+    """
+    fixed = len(instructions) / CHARS_PER_TOKEN
+    dollars = {request_id: token_cost(price, cache_read=fixed, cache_write=len(text) / CHARS_PER_TOKEN,
+                                      output=output_tokens[request_id])
+               for request_id, text in requests.items()}
+    if requests:
+        first = next(iter(requests))
+        dollars[first] += token_cost(price, cache_write=fixed) - token_cost(price, cache_read=fixed)
+    return dollars
 
 
 def usage_row(given_id: str, response_full: Any, price: dict) -> dict:
@@ -103,6 +134,13 @@ def open_session():
     # imported here because the database module needs config.ini, which the test runner doesn't have
     from vdl_tools.shared_tools.database_cache.database_utils import get_session
     return get_session()
+
+
+def claude_cache(session, instructions: str, model: str, name: str):
+    """The prompt cache for these instructions and this Claude model. The name is only a label."""
+    from vdl_tools.shared_tools.openai.prompt_response_cache_sql import PromptResponseCacheSQL
+    return PromptResponseCacheSQL(session, prompt_str=instructions, model=model, prompt_name=name,
+                                  api_backend="vercel", filter_by_model=True)
 
 
 def needed_fields(response: dict) -> dict:

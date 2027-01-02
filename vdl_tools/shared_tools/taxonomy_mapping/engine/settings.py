@@ -158,3 +158,30 @@ class MappingSettings:
         if self.stopped_line_cutoff is not None:
             cutoffs.append(self.stopped_line_cutoff)
         return min(cutoffs)
+
+
+@dataclass(frozen=True, kw_only=True)
+class TuningSettings:
+    """What one taxonomy sets for tuning: its samples and labellers. An update run doesn't need it."""
+
+    # --- samples (samples.py), in organizations; the last three are per tenth of the funding ranking ---
+    sample_seed: int                            # a new number for each new draw
+    trial_orgs: int = 5                         # hard cases, to read in full before paying for the rest
+    first_per_tenth: int = 10                   # the working sample's first part, labelled and read first
+    rest_per_tenth: int = 40                    # the rest of the working sample
+    test_per_tenth: int = 40                    # read once, at the end
+
+    # --- the labeller (labeller.py): the reference that everything else is measured against ---
+    labeller_version: str                       # a name for these instructions, e.g. "oe1s"
+    labeller_instructions: str                  # the project's own answer rules; the taxonomy is added to it
+    # a note shown to the labeller under an entry's definition: (level, name) -> text
+    labeller_notes: dict[tuple[str, str], str] = field(default_factory=dict)
+    labeller_model: str = "anthropic/claude-opus-5.5"       # a Claude model, through the Vercel gateway
+    labeller_effort: str = "high"
+    labeller_max_output_tokens: int = 32000
+    # it is asked about every entry Jev scored this or more, and can add others
+    list_floor: float = 0.1
+
+    # --- the labeller of the deepest level (deepest_labeller.py): same model and effort ---
+    deepest_labeller_version: str
+    deepest_labeller_instructions: str

@@ -72,6 +72,21 @@ def matches_from_paths(paths: pd.DataFrame, d: dict, uids: list[str], settings: 
 # The test sample
 # ---------------------------------------------------------------------------
 
+def add_labels(d: dict, labels: pd.DataFrame) -> dict:
+    """
+    Add the labeller's answers to a score matrix that has its organizations (add_organizations).
+
+    ``labels`` has one row per (activity_id, node_id) with an answer. Adds "labels" (those rows, with uid) and
+    where it said yes, per text ("labelled_texts") and per organization ("labelled").
+    """
+    labels = labels.merge(d["units"][[UNIT_ID, "uid"]], on=UNIT_ID)
+    rows, columns = matrix_positions(labels, d["units"], d["nodes"])
+    said_yes = (labels["answer"] == "yes").to_numpy()
+    labelled_texts = np.zeros(d["S"].shape, dtype=bool)
+    labelled_texts[rows[said_yes], columns[said_yes]] = True
+    return {**d, "labels": labels, "labelled_texts": labelled_texts, "labelled": to_orgs(labelled_texts, d)}
+
+
 def load_test_sample(label_run: dict, settings: MappingSettings) -> dict:
     """
     The labelled organizations, and what the mapping matched them to.
@@ -97,13 +112,7 @@ def load_test_sample(label_run: dict, settings: MappingSettings) -> dict:
     files = read_record(measured_on)["files"]
     d = score_matrix(read_table(measured_on, files["nodes"]), pd.read_parquet(labels_folder / "units.parquet"),
                      pd.read_parquet(labels_folder / "jev_scores.parquet"), settings)
-    d = add_organizations(d)
-
-    labels = pd.read_parquet(labels_folder / "activity_labels.parquet").merge(d["units"][[UNIT_ID, "uid"]], on=UNIT_ID)
-    rows, columns = matrix_positions(labels, d["units"], d["nodes"])
-    said_yes = (labels["answer"] == "yes").to_numpy()
-    labelled_texts = np.zeros(d["S"].shape, dtype=bool)
-    labelled_texts[rows[said_yes], columns[said_yes]] = True
+    d = add_labels(add_organizations(d), pd.read_parquet(labels_folder / "activity_labels.parquet"))
 
     checks = read_table(measured_on, files["checks"])
     checks = checks[checks[UNIT_ID].isin(set(d["units"][UNIT_ID]))]
@@ -116,7 +125,6 @@ def load_test_sample(label_run: dict, settings: MappingSettings) -> dict:
     funding = read_table(measured_on, files["orgs"], ["uid", "Funding"]).set_index("uid")["Funding"]
     n = len(d["orgs"])
     return {**d, "record": json.loads((labels_folder / "run.json").read_text()), "labels_folder": labels_folder,
-            "labels": labels, "labelled_texts": labelled_texts, "labelled": to_orgs(labelled_texts, d),
             "checks": checks, "matched_texts": matched_texts, "matched": matched,
             "funding": funding.reindex(d["orgs"]).fillna(0).to_numpy(),
             "draws": np.random.default_rng(SEED).integers(0, n, (N_RESAMPLES, n))}
