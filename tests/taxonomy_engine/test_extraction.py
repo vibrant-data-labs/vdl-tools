@@ -46,16 +46,17 @@ def earlier_extraction(tmp_path):
 
 @pytest.fixture
 def extract(monkeypatch, tmp_path, earlier_extraction, fake_cache):
-    """Run the step on {uid: (website, description)}, with ``stored`` = {request id: (text, answer)}."""
-    def run(rows, stored, **kwargs):
+    """Run the step on {uid: (website, description)}, with ``stored`` = {request id: (text, answer)}; ``first``
+    starts from no extraction."""
+    def run(rows, stored, first=False, **kwargs):
         monkeypatch.setattr(extraction, "stored_website_texts",
                             lambda sites, prompt: {s: SITE_TEXTS[s] for s in sites if s in SITE_TEXTS})
         monkeypatch.setattr(extraction, "open_session", nullcontext)
         stored = {request_id: (f"ORGANIZATION: {request_id.split('#')[0].title()}\n\n{text}", reply)
                   for request_id, (text, reply) in stored.items()}
         monkeypatch.setattr(extraction, "extraction_cache", lambda session: fake_cache(stored))
-        return extraction.extract_new_organizations(new_organizations(rows), earlier_extraction,
-                                                    read_extraction(earlier_extraction), tmp_path / "new", **kwargs)
+        earlier = (None, None) if first else (earlier_extraction, read_extraction(earlier_extraction))
+        return extraction.extract_new_organizations(new_organizations(rows), *earlier, tmp_path / "new", **kwargs)
 
     return run
 
@@ -87,6 +88,23 @@ def test_a_website_without_lines_of_work_is_replaced_by_the_description(extract,
     assert texts == {"solar#d1": "Sells solar", "empty#f1": "Plants oaks", "other#f1": "Grows rice",
                      "nosite#d1": "Fixes boats"}
     assert orgs.set_index("uid").loc["nothing", ["text_status", "first_text"]].tolist() == ["no text sent", "none"]
+
+
+def test_a_first_extraction_starts_from_none(extract, tmp_path):
+    summary = extract({"solar": ("solar.org", "Sells panels"), "nosite": (None, "Fixes boats")},
+                      {"solar": ("SITE solar", answer(["Sells solar"])),
+                       "nosite": ("URL: unknown\nTEXT: Fixes boats", answer(["Fixes boats"]))}, first=True)
+    assert summary["added_to"] is None
+    ext_orgs, lines, sent = read_extraction(str(tmp_path / "new/extraction"))
+    assert sorted(ext_orgs["uid"]) == sorted(sent["uid"]) == ["nosite", "solar"]
+    assert sorted(lines["activity"]) == ["Fixes boats", "Sells solar"]
+
+
+def test_a_first_extraction_without_lines_of_work_is_saved(extract, tmp_path):
+    extract({"oaks": (None, "Plants oaks")}, {"oaks": ("URL: unknown\nTEXT: Plants oaks", answer())}, first=True)
+    ext_orgs, lines, _ = read_extraction(str(tmp_path / "new/extraction"))
+    assert ext_orgs["n_activities"].tolist() == [0]
+    assert lines.empty
 
 
 def test_nothing_is_called_or_saved_without_approval(extract, tmp_path, capsys):
